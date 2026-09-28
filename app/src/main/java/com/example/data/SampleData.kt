@@ -1,0 +1,152 @@
+package com.example.data
+
+import com.example.model.MasterOfficer
+import com.example.model.TrainingRecord
+
+object SampleData {
+
+    val coursesList = listOf(
+        "Bhartiya Nyaya Sanhita (BNS) 2023",
+        "Cyber Security & Digital Forensics",
+        "Mission Karmayogi Competencies",
+        "Ethics & Public Accountability",
+        "Women & Child Protection Laws",
+        "Investigation of Digital Crimes",
+        "Preventive Vigilance & Anti-Corruption",
+        "Traffic Management & Road Safety"
+    )
+
+    val postingsList = listOf(
+        "Lucknow Headquarters",
+        "Kanpur Nagar",
+        "Varanasi Commissionerate",
+        "Agra Range",
+        "Prayagraj",
+        "Meerut",
+        "Gorakhpur",
+        "Noida Commissionerate",
+        "Bareilly",
+        "Ghaziabad"
+    )
+
+    fun getSampleMasterOfficers(): List<MasterOfficer> {
+        val officers = mutableListOf<MasterOfficer>()
+        val names = listOf(
+            "Ashish Verma", "Rajesh Kumar Singh", "Priya Sharma", "Amitabh Mishra",
+            "Sanjay Yadav", "Sunita Devi", "Vikram Rathore", "Deepak Pandey",
+            "Manoj Tripathi", "Anjali Singh", "Rameshwar Prasad", "Alok Kumar",
+            "Neha Srivastava", "Harish Chandra", "Pooja Gupta", "Virendra Pratap",
+            "Kavita Verma", "Ravi Shankar", "Dinesh Chandra", "Shashi Bhushan",
+            "Arun Kumar Singh", "Mohit Agrawal", "Rekha Tiwari", "Naveen Dubey",
+            "Suresh Pal", "Geeta Rani", "Ajay Kumar", "Preeti Saxena"
+        )
+        val designations = listOf(
+            "Sub-Inspector", "Inspector", "Constable", "Head Constable",
+            "Circle Officer (DySP)", "Sub-Inspector", "Constable", "Inspector"
+        )
+
+        names.forEachIndexed { i, name ->
+            val pnoRaw = (912000000 + i * 137).toString()
+            val cleanPno = "0${pnoRaw.take(8)}"
+            val posting = postingsList[i % postingsList.size]
+            val desig = designations[i % designations.size]
+            val phone = "987654${1000 + i}"
+            officers.add(
+                MasterOfficer(
+                    id = "M_$i",
+                    canonicalKey = "PNO_$cleanPno",
+                    name = name,
+                    designation = desig,
+                    posting = posting,
+                    pno = cleanPno,
+                    phone = phone,
+                    email = "${name.lowercase().replace(" ", ".")}@uppolice.gov.in",
+                    registrationDate = "2023-11-${10 + (i % 15)}",
+                    karmaPoints = "${120 + i * 45}"
+                )
+            )
+        }
+
+        // Add 2 duplicate entries in master with same PNO / phone to test duplicate detection
+        officers.add(
+            MasterOfficer(
+                id = "M_dup_1",
+                canonicalKey = officers[1].canonicalKey,
+                name = officers[1].name,
+                designation = officers[1].designation,
+                posting = officers[1].posting,
+                pno = officers[1].pno,
+                phone = officers[1].phone,
+                email = officers[1].email,
+                registrationDate = "2024-01-05",
+                karmaPoints = "150"
+            )
+        )
+        officers.add(
+            MasterOfficer(
+                id = "M_dup_2",
+                canonicalKey = officers[4].canonicalKey,
+                name = officers[4].name,
+                designation = officers[4].designation,
+                posting = officers[4].posting,
+                pno = officers[4].pno,
+                phone = officers[4].phone,
+                email = officers[4].email,
+                registrationDate = "2024-02-12",
+                karmaPoints = "90"
+            )
+        )
+
+        return officers
+    }
+
+    fun getSampleTrainingRecords(masterOfficers: List<MasterOfficer>): List<TrainingRecord> {
+        val records = mutableListOf<TrainingRecord>()
+        var recId = 1
+
+        val masterMap = masterOfficers.distinctBy { it.canonicalKey }
+
+        masterMap.forEachIndexed { officerIdx, officer ->
+            // Certain officers will have multiple courses completed, some in progress, some none
+            val enrolledCoursesCount = when (officerIdx % 5) {
+                0 -> 5 // High active learner
+                1 -> 4
+                2 -> 2
+                3 -> 1
+                else -> 0 // Not enrolled in anything
+            }
+
+            for (cIndex in 0 until enrolledCoursesCount) {
+                val course = coursesList[cIndex % coursesList.size]
+                val (pct, status, completedOn) = when {
+                    cIndex < (enrolledCoursesCount - 1) -> Triple(100f, "Completed", "2024-05-${10 + cIndex * 3}")
+                    officerIdx % 2 == 0 -> Triple(65f, "In-Progress", "—")
+                    else -> Triple(0f, "Not Started", "—")
+                }
+
+                records.add(
+                    TrainingRecord(
+                        id = "TR_${recId++}",
+                        userKey = officer.canonicalKey,
+                        fullName = officer.name,
+                        designation = officer.designation,
+                        posting = officer.posting,
+                        pno = officer.pno,
+                        phone = officer.phone,
+                        email = officer.email,
+                        courseName = course,
+                        progressPct = pct,
+                        status = status,
+                        completedOn = completedOn,
+                        enrolledOn = "2024-03-${10 + (cIndex % 15)}",
+                        batchName = "Batch-${(officerIdx % 3) + 1}",
+                        certificateGenerated = if (status == "Completed") "Yes" else "No",
+                        certificateId = if (status == "Completed") "UP-CERT-${10000 + recId}" else "—"
+                    )
+                )
+            }
+        }
+
+        return records
+    }
+}

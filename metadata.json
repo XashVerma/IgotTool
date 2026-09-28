@@ -1,0 +1,6 @@
+{
+  "name": "IgotTool",
+  "description": "Karmayogi and police officer training intelligence and analytics tool",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,112 @@
+package com.example.model
+
+enum class ViewMode {
+    STANDARD,
+    MATRIX
+}
+
+enum class SortColumn {
+    NAME,
+    DESIGNATION,
+    POSTING,
+    COURSE,
+    PROGRESS,
+    STATUS,
+    SCORE
+}
+
+enum class SortOrder {
+    ASC,
+    DESC
+}
+
+data class TrainingRecord(
+    val id: String,
+    val userKey: String,
+    val fullName: String,
+    val designation: String,
+    val posting: String,
+    val pno: String,
+    val phone: String,
+    val email: String = "",
+    val courseName: String,
+    val progressPct: Float,
+    val status: String,
+    val completedOn: String = "—",
+    val enrolledOn: String = "—",
+    val batchName: String = "Main",
+    val certificateGenerated: String = "No",
+    val certificateId: String = "—",
+    val duplicateReason: String = ""
+)
+
+data class MasterOfficer(
+    val id: String,
+    val canonicalKey: String,
+    val name: String,
+    val designation: String,
+    val posting: String,
+    val pno: String,
+    val phone: String,
+    val email: String = "",
+    val registrationDate: String = "—",
+    val karmaPoints: String = "0"
+)
+
+data class CourseProgressState(
+    val courseName: String,
+    val completed: Boolean,
+    val progressPct: Float,
+    val status: String,
+    val completedOn: String = "—"
+)
+
+data class MatrixOfficerRow(
+    val key: String,
+    val name: String,
+    val designation: String,
+    val pno: String,
+    val posting: String,
+    val courseMap: Map<String, CourseProgressState>,
+    val completedCount: Int,
+    val totalCourses: Int,
+    val scoreRatio: Float
+)
+
+data class CourseStat(
+    val courseName: String,
+    val totalEnrolled: Int,
+    val completed: Int,
+    val inProgress: Int,
+    val notStarted: Int,
+    val completionPct: Int
+)
+
+data class LearnerStat(
+    val key: String,
+    val name: String,
+    val designation: String,
+    val completedCount: Int
+)
+
+data class KpiMetrics(
+    val totalEnrolled: Int = 0,
+    val completed: Int = 0,
+    val completedPct: Int = 0,
+    val inProgress: Int = 0,
+    val inProgressPct: Int = 0,
+    val notStarted: Int = 0,
+    val notStartedPct: Int = 0,
+    val notEnrolled: Int = 0,
+    val notEnrolledPct: Int = 0,
+    val duplicates: Int = 0,
+    val duplicatesPct: Int = 0,
+    val totalMasterOfficers: Int = 0
+)
+
+data class TimelineMonth(
+    val period: String,
+    val completedCount: Int,
+    val totalCount: Int,
+    val courseNames: List<String>
+)

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IgotTool</string>
+    <string name="app_title">IgotTool</string>
+    <string name="app_subtitle">Karmayogi &amp; Civil Services Training Intelligence</string>
+    <string name="total_enrolled">Total Enrolled</string>
+    <string name="completed">Completed</string>
+    <string name="in_progress">In-Progress</string>
+    <string name="not_started">Not Started</string>
+    <string name="not_enrolled">Not Enrolled</string>
+    <string name="duplicate_users">Duplicate Users</string>
+    <string name="power_slicers">Power Slicers</string>
+    <string name="courses">Courses</string>
+    <string name="posting_place">Posting Place</string>
+    <string name="standard_view">Standard Table View</string>
+    <string name="matrix_view">Compliance Matrix (x/y)</string>
+    <string name="search_hint">Search name, designation, PNO, posting...</string>
+    <string name="import_csv">Import CSV</string>
+    <string name="cloud_sync">Drive / Sheet Sync</string>
+    <string name="export_data">Export Data</string>
+    <string name="demo_data">Load Demo Data</string>
+    <string name="clear_data">Clear Data</string>
+    <string name="reset_filters">Reset Filters</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gov_900">#082F49</color>
+    <color name="gov_800">#0C4A6E</color>
+    <color name="gov_700">#075985</color>
+    <color name="gov_600">#0369A1</color>
+    <color name="gov_500">#0284C7</color>
+    <color name="gov_100">#E0EFFE</color>
+    <color name="gov_50">#F0F7FF</color>
+</resources>
