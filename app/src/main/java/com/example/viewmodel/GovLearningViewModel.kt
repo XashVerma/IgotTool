@@ -63,7 +63,10 @@ data class DashboardUiState(
     val isExportDialogOpen: Boolean = false,
     val isMatrixExportDialogOpen: Boolean = false,
     val isTopOfficersExportDialogOpen: Boolean = false,
-    val isCreditsDialogOpen: Boolean = false
+    val isCreditsDialogOpen: Boolean = false,
+    val assessmentRecords: List<UserAssessmentRecord> = emptyList(),
+    val fontScale: Float = 1.0f,
+    val isFontSizeDialogOpen: Boolean = false
 )
 
 class GovLearningViewModel(application: Application) : AndroidViewModel(application) {
@@ -79,6 +82,10 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             val cached = DataPersistenceManager.loadDataset(getApplication())
             val origDate = DataPersistenceManager.getOriginalReportDate(getApplication())
+            val savedFontScale = DataPersistenceManager.getFontScale(getApplication())
+            val savedAssessments = DataPersistenceManager.loadAssessments(getApplication())
+            _uiState.update { it.copy(fontScale = savedFontScale, assessmentRecords = savedAssessments) }
+
             if (cached != null && (cached.first.isNotEmpty() || cached.second.isNotEmpty())) {
                 val timestamp = cached.third.ifEmpty { DataPersistenceManager.generateCurrentTimestamp() }
                 recomputeCompleteDataset(
@@ -86,7 +93,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     newMasters = cached.second,
                     statusMsg = "Restored saved data from local memory (${cached.first.size} records • as of $timestamp)",
                     timestamp = timestamp,
-                    originalDate = origDate
+                    originalDate = origDate,
+                    newAssessments = savedAssessments
                 )
             } else {
                 loadSampleData()
@@ -94,15 +102,27 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setFontScale(scale: Float) {
+        val bounded = scale.coerceIn(0.75f, 1.40f)
+        _uiState.update { it.copy(fontScale = bounded) }
+        DataPersistenceManager.saveFontScale(getApplication(), bounded)
+    }
+
+    fun openFontSizeDialog(open: Boolean) {
+        _uiState.update { it.copy(isFontSizeDialogOpen = open) }
+    }
+
     fun loadSampleData() {
         val sampleMasters = SampleData.getSampleMasterOfficers()
         val sampleProgress = SampleData.getSampleTrainingRecords(sampleMasters)
+        val sampleAssessments = SampleData.getSampleAssessmentRecords(sampleMasters)
         val timestamp = DataPersistenceManager.generateCurrentTimestamp()
         recomputeCompleteDataset(
             newProgress = sampleProgress,
             newMasters = sampleMasters,
             statusMsg = "Loaded demo dataset (${sampleProgress.size} records • Date: $timestamp)",
-            timestamp = timestamp
+            timestamp = timestamp,
+            newAssessments = sampleAssessments
         )
     }
 
@@ -134,6 +154,15 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             timestamp = timestamp
                         )
                     }
+                    is IngestResult.AssessmentData -> {
+                        recomputeCompleteDataset(
+                            newProgress = _uiState.value.progressRecords,
+                            newMasters = _uiState.value.masterOfficers,
+                            statusMsg = "Imported ${result.records.size} assessment records • Data Date: $timestamp",
+                            timestamp = timestamp,
+                            newAssessments = result.records
+                        )
+                    }
                     is IngestResult.Error -> {
                         _uiState.update {
                             it.copy(
@@ -152,6 +181,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             _uiState.update { it.copy(isLoading = true, loadingMessage = "Importing ${streams.size} file(s)...") }
             var newProgress: List<TrainingRecord>? = null
             var newMasters: List<MasterOfficer>? = null
+            var newAssessments: List<UserAssessmentRecord>? = null
             val errors = mutableListOf<String>()
 
             withContext(Dispatchers.IO) {
@@ -163,6 +193,9 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             }
                             is IngestResult.MasterData -> {
                                 newMasters = result.officers
+                            }
+                            is IngestResult.AssessmentData -> {
+                                newAssessments = result.records
                             }
                             is IngestResult.Error -> {
                                 errors.add("$fileName: ${result.message}")
@@ -185,6 +218,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
 
             val progressCount = newProgress?.size ?: 0
             val masterCount = newMasters?.size ?: 0
+            val assessmentCount = newAssessments?.size ?: 0
             val timestamp = DataPersistenceManager.generateCurrentTimestamp()
 
             val msg = buildString {
@@ -194,6 +228,10 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     append("Imported $progressCount records (auto-indexed) • Data Date: $timestamp")
                 } else if (masterCount > 0) {
                     append("Imported $masterCount officers • Data Date: $timestamp")
+                }
+                if (assessmentCount > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("Imported $assessmentCount assessment records")
                 }
                 if (errors.isNotEmpty()) {
                     if (isNotEmpty()) append(" | ")
@@ -205,7 +243,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 newProgress = finalProgress,
                 newMasters = finalMasters,
                 statusMsg = msg.ifEmpty { "Files processed" },
-                timestamp = timestamp
+                timestamp = timestamp,
+                newAssessments = newAssessments ?: _uiState.value.assessmentRecords
             )
         }
     }
@@ -216,6 +255,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             val errors = mutableListOf<String>()
             var fetchedProgress: List<TrainingRecord>? = null
             var fetchedMasters: List<MasterOfficer>? = null
+            var fetchedAssessments: List<UserAssessmentRecord>? = null
             var remoteDriveDate = ""
 
             // Persist URLs for next time
@@ -238,6 +278,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             when (val ingest = CsvParser.parseFile(pFile)) {
                                 is IngestResult.ProgressData -> fetchedProgress = ingest.records
                                 is IngestResult.MasterData -> fetchedMasters = ingest.officers
+                                is IngestResult.AssessmentData -> fetchedAssessments = ingest.records
                                 is IngestResult.Error -> errors.add("Progress URL: ${ingest.message}")
                             }
                         } finally {
@@ -263,6 +304,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             when (val ingest = CsvParser.parseFile(mFile)) {
                                 is IngestResult.MasterData -> fetchedMasters = ingest.officers
                                 is IngestResult.ProgressData -> if (fetchedProgress == null) fetchedProgress = ingest.records
+                                is IngestResult.AssessmentData -> if (fetchedAssessments == null) fetchedAssessments = ingest.records
                                 is IngestResult.Error -> errors.add("Master URL: ${ingest.message}")
                             }
                         } finally {
@@ -281,15 +323,17 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 finalMasters = CsvParser.synthesizeMasterOfficersFromProgress(finalProgress)
             }
 
-            val successCount = (if (fetchedProgress != null) 1 else 0) + (if (fetchedMasters != null) 1 else 0)
+            val successCount = (if (fetchedProgress != null) 1 else 0) + (if (fetchedMasters != null) 1 else 0) + (if (fetchedAssessments != null) 1 else 0)
             val timestamp = DataPersistenceManager.generateCurrentTimestamp()
             val effectiveDriveDate = if (remoteDriveDate.isNotEmpty()) remoteDriveDate else DataPersistenceManager.getOriginalReportDate(getApplication())
 
             val statusMsg = if (successCount > 0) {
                 val pCount = finalProgress.size
                 val mCount = finalMasters.size
+                val aCount = fetchedAssessments?.size ?: 0
+                val aNotice = if (aCount > 0) ", $aCount assessments" else ""
                 val dateNotice = if (effectiveDriveDate.isNotEmpty()) " • Original Data: $effectiveDriveDate" else ""
-                "Cloud Sync Complete: $pCount records & $mCount officers synced!$dateNotice" + (if (errors.isNotEmpty()) " (${errors.joinToString("; ")})" else "")
+                "Cloud Sync Complete: $pCount records & $mCount officers$aNotice synced!$dateNotice" + (if (errors.isNotEmpty()) " (${errors.joinToString("; ")})" else "")
             } else {
                 "Cloud Sync Failed: ${errors.joinToString("; ")}. Check Google link sharing is 'Anyone with the link can view'."
             }
@@ -299,7 +343,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 newMasters = finalMasters,
                 statusMsg = statusMsg,
                 timestamp = if (successCount > 0) timestamp else _uiState.value.dataTimestamp,
-                originalDate = effectiveDriveDate
+                originalDate = effectiveDriveDate,
+                newAssessments = fetchedAssessments
             )
         }
     }
@@ -329,13 +374,15 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     return@withContext
                 }
 
-                // Identify progress and master files automatically
-                val progressItem = items.firstOrNull { it.isProgressCandidate } ?: items.firstOrNull()
-                val masterItem = items.firstOrNull { it.isMasterCandidate && it.id != progressItem?.id } ?: items.firstOrNull { it.id != progressItem?.id }
+                // Identify progress, master, and assessment files automatically
+                val progressItem = items.firstOrNull { it.isProgressCandidate && !it.isAssessmentCandidate } ?: items.firstOrNull { !it.isAssessmentCandidate }
+                val masterItem = items.firstOrNull { it.isMasterCandidate && it.id != progressItem?.id && !it.isAssessmentCandidate } ?: items.firstOrNull { it.id != progressItem?.id && !it.isAssessmentCandidate }
+                val assessmentItem = items.firstOrNull { it.isAssessmentCandidate || it.name.contains("assessment", ignoreCase = true) }
 
                 val errors = mutableListOf<String>()
                 var fetchedProgress: List<TrainingRecord>? = null
                 var fetchedMasters: List<MasterOfficer>? = null
+                var fetchedAssessments: List<UserAssessmentRecord>? = null
                 var folderReportDate = ""
 
                 if (progressItem != null) {
@@ -353,6 +400,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             when (val ingest = CsvParser.parseFile(pFile)) {
                                 is IngestResult.ProgressData -> fetchedProgress = ingest.records
                                 is IngestResult.MasterData -> fetchedMasters = ingest.officers
+                                is IngestResult.AssessmentData -> fetchedAssessments = ingest.records
                                 is IngestResult.Error -> errors.add("Progress file: ${ingest.message}")
                             }
                         } finally {
@@ -378,6 +426,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                             when (val ingest = CsvParser.parseFile(mFile)) {
                                 is IngestResult.MasterData -> fetchedMasters = ingest.officers
                                 is IngestResult.ProgressData -> if (fetchedProgress == null) fetchedProgress = ingest.records
+                                is IngestResult.AssessmentData -> if (fetchedAssessments == null) fetchedAssessments = ingest.records
                                 is IngestResult.Error -> errors.add("Master file: ${ingest.message}")
                             }
                         } finally {
@@ -388,6 +437,28 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
 
+                if (assessmentItem != null) {
+                    _uiState.update { it.copy(loadingMessage = "Downloading ${assessmentItem.name} from folder...") }
+                    val aFileRes = CloudSyncService.downloadWithMeta(getApplication(), assessmentItem.directUrl)
+                    if (aFileRes.isSuccess) {
+                        val meta = aFileRes.getOrThrow()
+                        val aFile = meta.file
+                        try {
+                            _uiState.update { it.copy(loadingMessage = "Processing ${assessmentItem.name}...") }
+                            when (val ingest = CsvParser.parseFile(aFile)) {
+                                is IngestResult.AssessmentData -> fetchedAssessments = ingest.records
+                                is IngestResult.ProgressData -> if (fetchedProgress == null) fetchedProgress = ingest.records
+                                is IngestResult.MasterData -> if (fetchedMasters == null) fetchedMasters = ingest.officers
+                                is IngestResult.Error -> errors.add("Assessment file: ${ingest.message}")
+                            }
+                        } finally {
+                            aFile.delete()
+                        }
+                    } else {
+                        errors.add("Assessment file: ${aFileRes.exceptionOrNull()?.localizedMessage ?: "Download failed"}")
+                    }
+                }
+
                 val finalProgress = fetchedProgress ?: _uiState.value.progressRecords
                 var finalMasters = fetchedMasters ?: _uiState.value.masterOfficers
 
@@ -395,15 +466,17 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     finalMasters = CsvParser.synthesizeMasterOfficersFromProgress(finalProgress)
                 }
 
-                val successCount = (if (fetchedProgress != null) 1 else 0) + (if (fetchedMasters != null) 1 else 0)
+                val successCount = (if (fetchedProgress != null) 1 else 0) + (if (fetchedMasters != null) 1 else 0) + (if (fetchedAssessments != null) 1 else 0)
                 val timestamp = DataPersistenceManager.generateCurrentTimestamp()
                 val effectiveDate = if (folderReportDate.isNotEmpty()) folderReportDate else DataPersistenceManager.getOriginalReportDate(getApplication())
 
                 val statusMsg = if (successCount > 0) {
                     val pCount = finalProgress.size
                     val mCount = finalMasters.size
+                    val aCount = fetchedAssessments?.size ?: 0
+                    val assessNotice = if (aCount > 0) ", $aCount assessments" else ""
                     val dateNotice = if (effectiveDate.isNotEmpty()) " • Original Data: $effectiveDate" else ""
-                    "Folder Auto-Fetch Complete: Found ${items.size} files ($pCount records, $mCount officers synced)!$dateNotice" + (if (errors.isNotEmpty()) " (${errors.joinToString("; ")})" else "")
+                    "Folder Auto-Fetch Complete: Found ${items.size} files ($pCount records, $mCount officers$assessNotice synced)!$dateNotice" + (if (errors.isNotEmpty()) " (${errors.joinToString("; ")})" else "")
                 } else {
                     "Folder Sync Failed: ${errors.joinToString("; ")}. Check Google link sharing is 'Anyone with the link can view'."
                 }
@@ -413,7 +486,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     newMasters = finalMasters,
                     statusMsg = statusMsg,
                     timestamp = if (successCount > 0) timestamp else _uiState.value.dataTimestamp,
-                    originalDate = effectiveDate
+                    originalDate = effectiveDate,
+                    newAssessments = fetchedAssessments ?: _uiState.value.assessmentRecords
                 )
             }
         }
@@ -424,19 +498,24 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         newMasters: List<MasterOfficer>,
         statusMsg: String?,
         timestamp: String = "",
-        originalDate: String = ""
+        originalDate: String = "",
+        newAssessments: List<UserAssessmentRecord>? = null
     ) {
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 val progress = newProgress
                 val masters = newMasters
+                val assessmentsToSet = newAssessments ?: _uiState.value.assessmentRecords
 
-            // Save dataset in local background cache asynchronously
-            val actualTimestamp = timestamp.ifEmpty { DataPersistenceManager.generateCurrentTimestamp() }
-            val actualOrigDate = if (originalDate.isNotEmpty()) originalDate else DataPersistenceManager.getOriginalReportDate(getApplication())
-            viewModelScope.launch(Dispatchers.IO) {
-                DataPersistenceManager.saveDataset(getApplication(), progress, masters, actualTimestamp)
-            }
+                // Save dataset in local background cache asynchronously
+                val actualTimestamp = timestamp.ifEmpty { DataPersistenceManager.generateCurrentTimestamp() }
+                val actualOrigDate = if (originalDate.isNotEmpty()) originalDate else DataPersistenceManager.getOriginalReportDate(getApplication())
+                viewModelScope.launch(Dispatchers.IO) {
+                    DataPersistenceManager.saveDataset(getApplication(), progress, masters, actualTimestamp)
+                    if (newAssessments != null) {
+                        DataPersistenceManager.saveAssessments(getApplication(), newAssessments)
+                    }
+                }
 
             // Aggregate course counts, stats, and user completion
             val courseCounts = HashMap<String, Int>()
@@ -547,7 +626,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     originalReportDate = actualOrigDate,
                     standardPage = 1,
                     matrixPage = 1,
-                    visibleItemLimit = 40
+                    visibleItemLimit = 40,
+                    assessmentRecords = assessmentsToSet
                 )
             }
             try { System.gc() } catch (_: Throwable) {}
@@ -584,6 +664,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     standardPage = 1,
                     matrixPage = 1,
                     dataTimestamp = "",
+                    assessmentRecords = emptyList(),
                     statusMessage = "All datasets and local cache cleared."
                 )
             }
@@ -734,6 +815,15 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         return com.example.util.ExcelExporter.exportTopLearnersToXlsx(
             context = context,
             fileName = "IgotTool_Top_Active_Officers.xlsx",
+            learners = _uiState.value.topLearners,
+            limit = limit
+        )
+    }
+
+    fun exportTopLearnersToPdf(context: android.content.Context, limit: Int = 50): String {
+        return com.example.util.ExcelExporter.exportTopLearnersToPdf(
+            context = context,
+            fileName = "IgotTool_Top_Active_Officers_Infographic.pdf",
             learners = _uiState.value.topLearners,
             limit = limit
         )

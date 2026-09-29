@@ -294,6 +294,31 @@ fun DashboardScreen(
                                                 Icon(Icons.Default.Tune, contentDescription = null, tint = GovSky600)
                                             }
                                         )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Font Size / फ़ॉन्ट साइज़")
+                                                    val pct = (state.fontScale * 100).toInt()
+                                                    Text(
+                                                        text = "$pct%",
+                                                        fontSize = 11.sp,
+                                                        color = GovSky600,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                showMenu = false
+                                                viewModel.openFontSizeDialog(true)
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.FormatSize, contentDescription = null, tint = GovSky600)
+                                            }
+                                        )
                                         HorizontalDivider()
                                         DropdownMenuItem(
                                             text = { Text(if (state.isFullScreenMode) "Exit Full Screen" else "Full Screen Focus") },
@@ -835,9 +860,13 @@ fun DashboardScreen(
         if (state.isTopOfficersExportDialogOpen) {
             ExportTopOfficersDialog(
                 topLearners = state.topLearners,
-                onExport = { count ->
+                onExport = { count, format ->
                     viewModel.openTopOfficersExportDialog(false)
-                    val msg = viewModel.exportTopLearnersToXlsx(context, limit = count)
+                    val msg = if (format == TopOfficersExportFormat.INFOGRAPHIC_PDF) {
+                        viewModel.exportTopLearnersToPdf(context, limit = count)
+                    } else {
+                        viewModel.exportTopLearnersToXlsx(context, limit = count)
+                    }
                     viewModel.setStatusMessage(msg)
                 },
                 onDismiss = { viewModel.openTopOfficersExportDialog(false) }
@@ -911,7 +940,17 @@ fun DashboardScreen(
                 allRecords = state.selectedOfficerAllRecords,
                 masterOfficer = state.selectedOfficerMaster,
                 timeline = state.selectedOfficerTimeline,
+                assessmentRecords = state.assessmentRecords,
                 onDismiss = { viewModel.closeOfficerModal() }
+            )
+        }
+
+        // FONT SIZE ADJUSTMENT DIALOG
+        if (state.isFontSizeDialogOpen) {
+            FontSizeDialog(
+                currentScale = state.fontScale,
+                onScaleChange = { viewModel.setFontScale(it) },
+                onDismiss = { viewModel.openFontSizeDialog(false) }
             )
         }
     }

@@ -8,6 +8,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,10 +24,15 @@ import androidx.compose.ui.window.Dialog
 import com.example.model.LearnerStat
 import com.example.ui.theme.*
 
+enum class TopOfficersExportFormat {
+    EXCEL,
+    INFOGRAPHIC_PDF
+}
+
 @Composable
 fun ExportTopOfficersDialog(
     topLearners: List<LearnerStat>,
-    onExport: (count: Int) -> Unit,
+    onExport: (count: Int, format: TopOfficersExportFormat) -> Unit,
     onDismiss: () -> Unit
 ) {
     val totalAvailable = topLearners.size
@@ -34,6 +41,7 @@ fun ExportTopOfficersDialog(
     }
 
     var selectedCount by remember { mutableStateOf(if (totalAvailable >= 50) 50 else totalAvailable) }
+    var selectedFormat by remember { mutableStateOf(TopOfficersExportFormat.EXCEL) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -74,7 +82,7 @@ fun ExportTopOfficersDialog(
                                 color = Color.White
                             )
                             Text(
-                                text = "Decide how many top performers to export for awareness",
+                                text = "Excel तालिका या आकर्षक इन्फ़ोग्राफ़िक PDF में एक्सपोर्ट करें",
                                 fontSize = 11.sp,
                                 color = Color(0xFFFEF3C7)
                             )
@@ -93,7 +101,7 @@ fun ExportTopOfficersDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "Select Number of Top Officers to Export:",
+                        text = "Select Number of Top Officers / संख्या चुनें:",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -130,6 +138,101 @@ fun ExportTopOfficersDialog(
                         }
                     }
 
+                    // Format selection: Excel vs Infographic PDF
+                    Text(
+                        text = "Choose Output Format / फ़ॉर्मेट चुनें:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Option 1: Excel Workbook
+                        val isExcel = selectedFormat == TopOfficersExportFormat.EXCEL
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedFormat = TopOfficersExportFormat.EXCEL },
+                            color = if (isExcel) Color(0xFFEFF6FF) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.5.dp,
+                                if (isExcel) GovSky600 else Color.Transparent
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.GridOn,
+                                        contentDescription = null,
+                                        tint = if (isExcel) GovSky600 else Slate500,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Excel (.xlsx)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isExcel) GovSky600 else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Spreadsheet table with all ranks & stats",
+                                    fontSize = 9.5.sp,
+                                    color = Slate600
+                                )
+                            }
+                        }
+
+                        // Option 2: Infographic PDF
+                        val isPdf = selectedFormat == TopOfficersExportFormat.INFOGRAPHIC_PDF
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedFormat = TopOfficersExportFormat.INFOGRAPHIC_PDF },
+                            color = if (isPdf) Color(0xFFFFF1F2) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.5.dp,
+                                if (isPdf) Color(0xFFE11D48) else Color.Transparent
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = if (isPdf) Color(0xFFE11D48) else Slate500,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Infographic PDF",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPdf) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Visual honor roll with Gold, Silver & Bronze medals",
+                                    fontSize = 9.5.sp,
+                                    color = Slate600
+                                )
+                            }
+                        }
+                    }
+
                     // Summary card
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -138,14 +241,19 @@ fun ExportTopOfficersDialog(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Export Preview Information",
+                                text = "Export Details Preview",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(4.dp))
+                            val summaryText = if (selectedFormat == TopOfficersExportFormat.EXCEL) {
+                                "• File contains top $selectedCount officers ranked by completed courses.\n• Columns: Rank, Officer Name, Designation, Posting, Completed Courses.\n• Output: Genuine Microsoft Excel Workbook (.xlsx)."
+                            } else {
+                                "• File contains top $selectedCount officers ranked in an executive PDF layout.\n• Features Gold, Silver & Bronze medal podium cards and complete roster table.\n• Output: High-resolution Printable PDF document (.pdf)."
+                            }
                             Text(
-                                text = "• File will contain top $selectedCount officers ranked by completed courses.\n• Columns included: Rank, Officer Name, Designation, Total Completed Courses.\n• Output Format: Microsoft Excel Workbook (.xlsx) with styled headers.",
+                                text = summaryText,
                                 fontSize = 10.sp,
                                 color = Slate600,
                                 lineHeight = 15.sp
@@ -163,14 +271,21 @@ fun ExportTopOfficersDialog(
                         }
 
                         Button(
-                            onClick = { onExport(selectedCount) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            onClick = { onExport(selectedCount, selectedFormat) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selectedFormat == TopOfficersExportFormat.EXCEL) Color(0xFFD97706) else Color(0xFFE11D48)
+                            ),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.testTag("btn_confirm_export_top_officers")
                         ) {
                             Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Download Top $selectedCount (.xlsx)", fontWeight = FontWeight.Bold)
+                            val btnLabel = if (selectedFormat == TopOfficersExportFormat.EXCEL) {
+                                "Download Top $selectedCount (.xlsx)"
+                            } else {
+                                "Generate Top $selectedCount Infographic (.pdf)"
+                            }
+                            Text(btnLabel, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

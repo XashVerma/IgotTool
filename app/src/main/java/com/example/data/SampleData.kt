@@ -141,12 +141,51 @@ object SampleData {
                         enrolledOn = "2024-03-${10 + (cIndex % 15)}",
                         batchName = "Batch-${(officerIdx % 3) + 1}",
                         certificateGenerated = if (status == "Completed") "Yes" else "No",
-                        certificateId = if (status == "Completed") "UP-CERT-${10000 + recId}" else "—"
+                        certificateId = if (status == "Completed") "UP-CERT-${10000 + recId}" else "—",
+                        userId = officer.id
                     )
                 )
             }
         }
 
         return records
+    }
+
+    fun getSampleAssessmentRecords(masterOfficers: List<MasterOfficer>): List<com.example.model.UserAssessmentRecord> {
+        val list = mutableListOf<com.example.model.UserAssessmentRecord>()
+        val distinct = masterOfficers.distinctBy { it.canonicalKey }
+        distinct.take(12).forEachIndexed { i, m ->
+            val course = coursesList[i % coursesList.size]
+            val pct = if (i % 3 == 0) 90f else if (i % 2 == 0) 80f else 60f
+            val isPass = pct >= 50f
+            list.add(
+                com.example.model.UserAssessmentRecord(
+                    userId = m.id,
+                    fullName = m.name,
+                    designation = m.designation,
+                    email = m.email,
+                    phone = m.phone,
+                    pno = m.pno,
+                    assessmentName = "Orientation Assessment on Mission LiFE",
+                    assessmentType = "Course Assessment",
+                    provider = "Ministry of Environment, Forest and Climate Change",
+                    courseName = course,
+                    courseId = "do_1138098612097024$i",
+                    assessmentDuration = "0:10:00",
+                    lastAttemptedDate = "2025-09-${12 + (i % 15)}",
+                    latestPercentage = pct,
+                    cutoffPercentage = 1f,
+                    pass = if (isPass) "Yes" else "No",
+                    totalQuestions = 10,
+                    incorrectResponses = if (isPass) (10 - (pct / 10).toInt()).coerceAtLeast(0) else 5,
+                    unattemptedQuestions = 0,
+                    retakes = if (isPass) 1 else 2,
+                    mdoName = "Uttar Pradesh Police, District Basti",
+                    department = "UTTAR PRADESH",
+                    reportDate = "2026-09-28 3:38:35 AM"
+                )
+            )
+        }
+        return list
     }
 }

@@ -40,6 +40,7 @@ import androidx.core.content.FileProvider
 import com.example.model.MasterOfficer
 import com.example.model.TimelineMonth
 import com.example.model.TrainingRecord
+import com.example.model.UserAssessmentRecord
 import com.example.ui.theme.*
 import java.io.File
 import java.io.FileOutputStream
@@ -54,6 +55,7 @@ fun OfficerDetailsDialog(
     allRecords: List<TrainingRecord>,
     masterOfficer: MasterOfficer?,
     timeline: List<TimelineMonth>,
+    assessmentRecords: List<UserAssessmentRecord> = emptyList(),
     onDismiss: () -> Unit
 ) {
     if (record == null && masterOfficer == null) return
@@ -68,6 +70,37 @@ fun OfficerDetailsDialog(
     val officerPhone = masterOfficer?.phone ?: record?.phone ?: ""
     val officerEmail = masterOfficer?.email ?: record?.email ?: ""
 
+    // Initially collapsed so opening dialog is instantaneous with zero data lag
+    var expandedCourseName by remember { mutableStateOf<String?>(null) }
+
+    // Pre-filter this officer's assessment records ONCE on open, avoiding linear scans during list rendering
+    val officerAssessments = remember(officerPno, officerPhone, officerEmail, officerName, masterOfficer?.id, record?.userId, assessmentRecords) {
+        if (assessmentRecords.isEmpty()) emptyList()
+        else {
+            assessmentRecords.filter { a ->
+                val pnoMatch = officerPno.isNotBlank() && a.pno.isNotBlank() && (officerPno == a.pno || officerPno.endsWith(a.pno) || a.pno.endsWith(officerPno))
+                val phoneMatch = officerPhone.isNotBlank() && a.phone.isNotBlank() && (officerPhone == a.phone || officerPhone.takeLast(10) == a.phone.takeLast(10))
+                val idMatch = (masterOfficer?.id?.isNotBlank() == true && masterOfficer.id.equals(a.userId, ignoreCase = true)) ||
+                        (record?.userId?.isNotBlank() == true && record.userId.equals(a.userId, ignoreCase = true))
+                val emailMatch = officerEmail.isNotBlank() && a.email.isNotBlank() && officerEmail.trim().equals(a.email.trim(), ignoreCase = true)
+                val nameMatch = officerName.isNotBlank() && a.fullName.isNotBlank() && officerName.trim().equals(a.fullName.trim(), ignoreCase = true)
+
+                pnoMatch || phoneMatch || idMatch || emailMatch || nameMatch
+            }
+        }
+    }
+
+    fun findAssessmentForCourse(targetCourse: String): UserAssessmentRecord? {
+        if (targetCourse.isBlank() || officerAssessments.isEmpty()) return null
+        val targetCourseClean = targetCourse.trim().lowercase()
+        return officerAssessments.firstOrNull { a ->
+            a.courseName.trim().equals(targetCourseClean, ignoreCase = true) ||
+                    a.courseName.lowercase().contains(targetCourseClean) ||
+                    targetCourseClean.contains(a.courseName.lowercase()) ||
+                    (a.assessmentName.isNotBlank() && (a.assessmentName.lowercase().contains(targetCourseClean) || targetCourseClean.contains(a.assessmentName.lowercase())))
+        }
+    }
+
     val initials = remember(officerName) {
         val parts = officerName.trim().split(" ")
         if (parts.size >= 2) "${parts[0].firstOrNull() ?: 'O'}${parts[1].firstOrNull() ?: 'P'}".uppercase()
@@ -80,9 +113,11 @@ fun OfficerDetailsDialog(
         "http://45.64.159.163/uppolice/login/hc/"
     }
 
-    // Preload verification portal in background immediately when officer details opens with full zoom & iframe support
-    val preloadedWebView = remember(portalUrl) {
-        WebView(context).apply {
+    // Deferred initialization so Chromium does not block main UI thread during dialog open
+    var preloadedWebView by remember { mutableStateOf<WebView?>(null) }
+    LaunchedEffect(portalUrl) {
+        kotlinx.coroutines.delay(120)
+        val wv = WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
@@ -120,6 +155,7 @@ fun OfficerDetailsDialog(
             }
             loadUrl(portalUrl)
         }
+        preloadedWebView = wv
     }
 
     Dialog(
@@ -382,6 +418,65 @@ fun OfficerDetailsDialog(
                                             Text("Completed: ${record.completedOn}", fontSize = 10.sp, color = Slate600)
                                             Text("Certificate: ${record.certificateId}", fontSize = 10.sp, color = Slate600)
                                         }
+
+                                        val activeAssessment = findAssessmentForCourse(record.courseName)
+                                        if (activeAssessment != null) {
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            HorizontalDivider(color = GovSky100)
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            val isExamExpanded = expandedCourseName == record.courseName
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        expandedCourseName = if (isExamExpanded) null else record.courseName
+                                                    },
+                                                color = if (isExamExpanded) GovSky100 else Slate100,
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isExamExpanded) GovSky500 else Slate200)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(Icons.Default.AssignmentTurnedIn, contentDescription = null, tint = GovSky600, modifier = Modifier.size(16.dp))
+                                                        Text(
+                                                            text = "Examination & Assessment Report",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Slate800
+                                                        )
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        val isPass = activeAssessment.pass.equals("Yes", ignoreCase = true)
+                                                        Surface(
+                                                            color = if (isPass) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
+                                                            shape = RoundedCornerShape(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (isPass) "PASS (${activeAssessment.latestPercentage.toInt()}%)" else "FAIL (${activeAssessment.latestPercentage.toInt()}%)",
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isPass) Color(0xFF15803D) else Color(0xFFB91C1C),
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        Icon(
+                                                            imageVector = if (isExamExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                            contentDescription = null,
+                                                            tint = GovSky600,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (isExamExpanded) {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                AssessmentReportDetailsView(activeAssessment)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -390,7 +485,7 @@ fun OfficerDetailsDialog(
                         // SECTION 3: All Enrolled Courses by This Officer
                         item {
                             Text(
-                                text = "All Enrolled Courses (${allRecords.size})",
+                                text = "All Enrolled Courses (${allRecords.size}) • Tap course to view Assessment",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Slate800
@@ -403,30 +498,75 @@ fun OfficerDetailsDialog(
                             }
                         } else {
                             items(allRecords) { r ->
+                                val isExpanded = expandedCourseName == r.courseName
+
                                 Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = Slate50,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            expandedCourseName = if (isExpanded) null else r.courseName
+                                        },
+                                    color = if (isExpanded) GovSky50 else Slate50,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isExpanded) GovSky300 else Slate200)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(r.courseName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                            Text("Completed on: ${r.completedOn}", fontSize = 9.sp, color = Slate500)
-                                        }
+                                    Column(modifier = Modifier.padding(10.dp)) {
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("${r.progressPct.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
-                                            val badgeBg = if (r.progressPct >= 100f) StatusCompletedBg else GovSky100
-                                            val badgeColor = if (r.progressPct >= 100f) StatusCompleted else GovSky600
-                                            Surface(color = badgeBg, shape = RoundedCornerShape(4.dp)) {
-                                                Text(r.status, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = badgeColor, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(r.courseName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                                                Text("Completed on: ${r.completedOn}", fontSize = 9.sp, color = Slate500)
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text("${r.progressPct.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
+                                                val badgeBg = if (r.progressPct >= 100f) StatusCompletedBg else GovSky100
+                                                val badgeColor = if (r.progressPct >= 100f) StatusCompleted else GovSky600
+                                                Surface(color = badgeBg, shape = RoundedCornerShape(4.dp)) {
+                                                    Text(r.status, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = badgeColor, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                                                }
+                                                Icon(
+                                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = "Toggle Assessment Report",
+                                                    tint = GovSky600,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        if (isExpanded) {
+                                            val courseAssessment = findAssessmentForCourse(r.courseName)
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            HorizontalDivider(color = GovSky200)
+                                            Spacer(modifier = Modifier.height(8.dp))
+
+                                            if (courseAssessment != null) {
+                                                AssessmentReportDetailsView(courseAssessment)
+                                            } else {
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    color = Color.White,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.Info, contentDescription = null, tint = Slate400, modifier = Modifier.size(15.dp))
+                                                        Text(
+                                                            text = "No assessment record found for this course in the uploaded assessment dataset.",
+                                                            fontSize = 10.sp,
+                                                            color = Slate600
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -512,19 +652,19 @@ fun OfficerDetailsDialog(
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     IconButton(
-                                        onClick = { preloadedWebView.zoomIn() },
+                                        onClick = { preloadedWebView?.zoomIn() },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.ZoomIn, contentDescription = "Zoom In", modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(
-                                        onClick = { preloadedWebView.zoomOut() },
+                                        onClick = { preloadedWebView?.zoomOut() },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.ZoomOut, contentDescription = "Zoom Out", modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(
-                                        onClick = { preloadedWebView.reload() },
+                                        onClick = { preloadedWebView?.reload() },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = "Reload", modifier = Modifier.size(16.dp))
@@ -543,10 +683,26 @@ fun OfficerDetailsDialog(
                         }
 
                         // In-App Preloaded WebView filling full available space directly
-                        AndroidView(
-                            factory = { preloadedWebView },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        val wv = preloadedWebView
+                        if (wv != null) {
+                            AndroidView(
+                                factory = { wv },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(color = GovSky600)
+                                    Text("Connecting to UP Police Portal...", fontSize = 11.sp, color = Slate500)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -669,7 +825,8 @@ fun OfficerDetailsDialog(
                                     phone = officerPhone,
                                     email = officerEmail,
                                     records = allRecords,
-                                    karmaPoints = masterOfficer?.karmaPoints ?: "—"
+                                    karmaPoints = masterOfficer?.karmaPoints ?: "—",
+                                    assessments = officerAssessments
                                 )
                             },
                             modifier = Modifier
@@ -695,7 +852,7 @@ fun OfficerDetailsDialog(
 
 /**
  * Generates an official, beautifully styled PDF document of the officer's full training & identity record
- * and directly saves and launches open/share intent.
+ * including all examination & assessment results, and directly saves and launches open/share intent.
  */
 fun exportOfficerProfilePdf(
     context: Context,
@@ -706,36 +863,37 @@ fun exportOfficerProfilePdf(
     phone: String,
     email: String,
     records: List<TrainingRecord>,
-    karmaPoints: String
+    karmaPoints: String,
+    assessments: List<UserAssessmentRecord> = emptyList()
 ) {
     try {
         val pdfDoc = android.graphics.pdf.PdfDocument()
         val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = pdfDoc.startPage(pageInfo)
-        val canvas = page.canvas
+        var page = pdfDoc.startPage(pageInfo)
+        var canvas = page.canvas
 
         val titlePaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(15, 23, 42)
-            textSize = 17f
+            textSize = 16f
             isFakeBoldText = true
             isAntiAlias = true
         }
         val subPaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(100, 116, 139)
-            textSize = 10f
+            textSize = 9.5f
             isAntiAlias = true
         }
         val headerBg = android.graphics.Paint().apply {
-            color = android.graphics.Color.rgb(15, 23, 42) // GovNavy900
+            color = android.graphics.Color.rgb(8, 47, 73) // GovNavy900
         }
         val textPaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(30, 41, 59)
-            textSize = 10.5f
+            textSize = 9.5f
             isAntiAlias = true
         }
         val boldPaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(15, 23, 42)
-            textSize = 10.5f
+            textSize = 9.5f
             isFakeBoldText = true
             isAntiAlias = true
         }
@@ -760,11 +918,11 @@ fun exportOfficerProfilePdf(
         canvas.drawText("iGOT Karmayogi • Civil Services Officer Record", 30f, 32f, headerTitle)
         canvas.drawText("Uttar Pradesh Police Training & Capacity Building Analytics", 30f, 48f, headerSub)
 
-        var y = 92f
+        var y = 90f
         canvas.drawText(officerName, 30f, y, titlePaint)
-        y += 16f
+        y += 15f
         canvas.drawText("$designation • $posting", 30f, y, subPaint)
-        y += 18f
+        y += 16f
 
         // Draw Info Card
         val boxPaint = android.graphics.Paint().apply {
@@ -789,37 +947,101 @@ fun exportOfficerProfilePdf(
         canvas.drawText("Karma Points:", 42f, y + 60f, subPaint)
         canvas.drawText(karmaPoints, 145f, y + 60f, boldPaint)
 
-        y += 90f
+        y += 88f
 
         // Training Summary
         val completedCount = records.count { it.status.equals("completed", true) || it.progressPct >= 100f }
         val compPct = if (records.isNotEmpty()) ((completedCount.toFloat() / records.size) * 100).toInt() else 0
-        canvas.drawText("Enrolled Courses (${records.size}) • Completed: $completedCount ($compPct% Compliance)", 30f, y, titlePaint.apply { textSize = 12.5f })
-        y += 16f
+        canvas.drawText("Enrolled Courses (${records.size}) • Completed: $completedCount ($compPct% Compliance)", 30f, y, titlePaint.apply { textSize = 12f })
+        y += 15f
 
         // Table Header
         val thBg = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(241, 245, 249)
         }
-        canvas.drawRect(30f, y, 565f, y + 22f, thBg)
-        canvas.drawText("#", 36f, y + 15f, boldPaint.apply { textSize = 9f })
-        canvas.drawText("Course Name", 60f, y + 15f, boldPaint)
-        canvas.drawText("Progress", 365f, y + 15f, boldPaint)
-        canvas.drawText("Status", 425f, y + 15f, boldPaint)
-        canvas.drawText("Completed On", 490f, y + 15f, boldPaint)
-        y += 24f
+        canvas.drawRect(30f, y, 565f, y + 20f, thBg)
+        canvas.drawText("#", 36f, y + 14f, boldPaint.apply { textSize = 8.5f })
+        canvas.drawText("Course Name", 60f, y + 14f, boldPaint)
+        canvas.drawText("Progress", 365f, y + 14f, boldPaint)
+        canvas.drawText("Status", 425f, y + 14f, boldPaint)
+        canvas.drawText("Completed On", 490f, y + 14f, boldPaint)
+        y += 22f
 
         for (i in 0 until records.size) {
-            if (y > 795f) break // Protect page bottom
+            if (y > 780f) break // Protect page bottom
             val r = records[i]
-            canvas.drawText("${i + 1}", 36f, y + 13f, textPaint.apply { textSize = 9f })
+            canvas.drawText("${i + 1}", 36f, y + 13f, textPaint.apply { textSize = 8.5f })
             val cName = if (r.courseName.length > 48) r.courseName.take(45) + "..." else r.courseName
             canvas.drawText(cName, 60f, y + 13f, textPaint)
             canvas.drawText("${r.progressPct.toInt()}%", 365f, y + 13f, boldPaint)
             canvas.drawText(r.status, 425f, y + 13f, textPaint)
             canvas.drawText(r.completedOn, 490f, y + 13f, textPaint)
-            y += 19f
+            y += 18f
             canvas.drawLine(30f, y - 2f, 565f, y - 2f, linePaint)
+        }
+
+        // Examination & Assessment Performance Section in PDF
+        if (assessments.isNotEmpty()) {
+            if (y > 640f) {
+                // Wrap to page 2 if needed
+                val sdfFoot = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                canvas.drawText("Page 1 • Generated on ${sdfFoot.format(Date())} via IgotTool • UP Police Service Records", 30f, 825f, subPaint.apply { textSize = 8f })
+                pdfDoc.finishPage(page)
+
+                val page2Info = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 2).create()
+                page = pdfDoc.startPage(page2Info)
+                canvas = page.canvas
+
+                canvas.drawRect(0f, 0f, 595f, 48f, headerBg)
+                canvas.drawText("iGOT Karmayogi • Examination & Assessment Performance Record", 30f, 26f, headerTitle.apply { textSize = 13f })
+                canvas.drawText("Officer: $officerName • PNO: ${pno.ifEmpty { "—" }}", 30f, 40f, headerSub)
+                y = 68f
+            } else {
+                y += 20f
+            }
+
+            canvas.drawText("Official Examination & Assessment Report (${assessments.size} Records)", 30f, y, titlePaint.apply { textSize = 12f })
+            y += 15f
+
+            // Assessment Table Header
+            val athBg = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(241, 245, 249)
+            }
+            canvas.drawRect(30f, y, 565f, y + 20f, athBg)
+            canvas.drawText("#", 36f, y + 14f, boldPaint.apply { textSize = 8.5f })
+            canvas.drawText("Assessment / Course Title", 60f, y + 14f, boldPaint)
+            canvas.drawText("Score", 340f, y + 14f, boldPaint)
+            canvas.drawText("Result", 390f, y + 14f, boldPaint)
+            canvas.drawText("Q&A Breakdown", 440f, y + 14f, boldPaint)
+            canvas.drawText("Attempt Date", 515f, y + 14f, boldPaint)
+            y += 22f
+
+            for (idx in assessments.indices) {
+                if (y > 795f) break
+                val a = assessments[idx]
+                val isPass = a.pass.equals("Yes", ignoreCase = true)
+
+                canvas.drawText("${idx + 1}", 36f, y + 13f, textPaint.apply { textSize = 8.5f })
+                val aTitle = if (a.assessmentName.isNotEmpty()) a.assessmentName else a.courseName
+                val truncTitle = if (aTitle.length > 40) aTitle.take(38) + "..." else aTitle
+                canvas.drawText(truncTitle, 60f, y + 13f, textPaint)
+
+                val scoreColor = if (isPass) android.graphics.Color.rgb(5, 150, 105) else android.graphics.Color.rgb(225, 29, 72)
+                canvas.drawText("${a.latestPercentage.toInt()}%", 340f, y + 13f, boldPaint.apply { color = scoreColor })
+
+                val passText = if (isPass) "PASS" else "FAIL"
+                canvas.drawText(passText, 390f, y + 13f, boldPaint.apply { color = scoreColor })
+
+                val correct = (a.totalQuestions - a.incorrectResponses - a.unattemptedQuestions).coerceAtLeast(0)
+                val qaSummary = "$correct/${a.totalQuestions} (${a.incorrectResponses}✗)"
+                canvas.drawText(qaSummary, 440f, y + 13f, textPaint.apply { color = android.graphics.Color.rgb(30, 41, 59) })
+
+                val attemptDate = if (a.lastAttemptedDate.length > 10) a.lastAttemptedDate.take(10) else a.lastAttemptedDate
+                canvas.drawText(attemptDate.ifEmpty { "—" }, 515f, y + 13f, textPaint.apply { textSize = 8f })
+
+                y += 18f
+                canvas.drawLine(30f, y - 2f, 565f, y - 2f, linePaint)
+            }
         }
 
         // Footer
@@ -852,5 +1074,208 @@ fun exportOfficerProfilePdf(
         Toast.makeText(context, "PDF saved: $fileName", Toast.LENGTH_LONG).show()
     } catch (e: Exception) {
         Toast.makeText(context, "Error creating PDF: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun AssessmentReportDetailsView(a: UserAssessmentRecord) {
+    val isPass = a.pass.equals("Yes", ignoreCase = true)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFFFAFAFA),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isPass) Color(0xFFA7F3D0) else Color(0xFFFECACA))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Gradient Header Strip
+            val headerColor = if (isPass) Color(0xFF047857) else Color(0xFFBE123C)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerColor)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Verified,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "iGOT OFFICIAL EXAMINATION REPORT",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+
+                Surface(
+                    color = if (isPass) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPass) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                            contentDescription = null,
+                            tint = if (isPass) Color(0xFF15803D) else Color(0xFFB91C1C),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = if (isPass) "PASSED" else "FAILED",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isPass) Color(0xFF15803D) else Color(0xFFB91C1C)
+                        )
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.padding(12.dp)) {
+                // Assessment Name & Provider
+                Text(
+                    text = a.assessmentName.ifEmpty { a.courseName },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900
+                )
+                if (a.provider.isNotEmpty() || a.assessmentType.isNotEmpty()) {
+                    Text(
+                        text = "${a.assessmentType.ifEmpty { "Assessment" }} • ${a.provider}",
+                        fontSize = 9.5.sp,
+                        color = Slate600
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Score & Metrics Row (3 styled tiles)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Tile 1: Score & Cutoff
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = if (isPass) Color(0xFFF0FDF4) else Color(0xFFFFF1F2),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (isPass) Color(0xFFBBF7D0) else Color(0xFFFECDD3))
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("SCORE ACHIEVED", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${a.latestPercentage.toInt()}%",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (isPass) Color(0xFF15803D) else Color(0xFFB91C1C)
+                            )
+                            Text("Cutoff: ≥ ${a.cutoffPercentage.toInt()}%", fontSize = 8.5.sp, color = Slate500)
+                        }
+                    }
+
+                    // Tile 2: Questions Breakdown
+                    Surface(
+                        modifier = Modifier.weight(1.1f),
+                        color = Color.White,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("QUESTION STATS", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            val correct = (a.totalQuestions - a.incorrectResponses - a.unattemptedQuestions).coerceAtLeast(0)
+                            Text(
+                                text = "$correct / ${a.totalQuestions}",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Slate800
+                            )
+                            Text(
+                                text = "✗ ${a.incorrectResponses} wrong • ${a.unattemptedQuestions} skip",
+                                fontSize = 8.5.sp,
+                                color = if (a.incorrectResponses > 0) Color(0xFFDC2626) else Slate500
+                            )
+                        }
+                    }
+
+                    // Tile 3: Telemetry (Retakes, Duration)
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = Color.White,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text("EXAM TELEMETRY", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${a.retakes} Attempt",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Slate800
+                            )
+                            val dur = a.assessmentDuration.ifEmpty { "—" }
+                            Text("⏱ $dur", fontSize = 8.5.sp, color = Slate500)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Metadata Details Box
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color.White,
+                    shape = RoundedCornerShape(6.dp),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFE2E8F0))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (a.lastAttemptedDate.isNotEmpty() && a.lastAttemptedDate != "—") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Last Attempted Date:", fontSize = 9.sp, color = Slate500)
+                                Text(a.lastAttemptedDate, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
+                            }
+                        }
+                        if (a.department.isNotEmpty() || a.mdoName.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Department / MDO:", fontSize = 9.sp, color = Slate500)
+                                val dept = a.department.ifEmpty { a.mdoName }
+                                Text(dept, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
+                            }
+                        }
+                        if (a.courseId.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Course ID:", fontSize = 8.5.sp, color = Slate400)
+                                Text(a.courseId, fontSize = 8.5.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = Slate600)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

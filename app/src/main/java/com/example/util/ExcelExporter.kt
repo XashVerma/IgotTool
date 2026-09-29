@@ -12,6 +12,9 @@ import com.example.model.MatrixOfficerRow
 import com.example.model.TrainingRecord
 import java.io.*
 import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -19,6 +22,7 @@ object ExcelExporter {
 
     private const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     private const val MIME_CSV = "text/csv"
+    private const val MIME_PDF = "application/pdf"
 
     /**
      * Exports Standard Table records directly to a genuine OpenXML (.xlsx) file.
@@ -86,6 +90,220 @@ object ExcelExporter {
             return exportFileAndPrompt(context, finalFileName, tempFile, MIME_XLSX)
         } catch (e: Exception) {
             return "Export failed: ${e.localizedMessage ?: "Unknown error"}"
+        }
+    }
+
+    /**
+     * Exports Top Active Officers to a visual Infographic PDF document.
+     */
+    fun exportTopLearnersToPdf(
+        context: Context,
+        fileName: String = "IgotTool_Top_Active_Officers_Infographic.pdf",
+        learners: List<LearnerStat>,
+        limit: Int = 50
+    ): String {
+        val finalFileName = if (fileName.endsWith(".pdf", ignoreCase = true)) fileName else "${fileName.substringBeforeLast('.')}.pdf"
+        val tempFile = File(context.cacheDir, finalFileName)
+        val targetList = if (limit > 0) learners.take(limit) else learners
+
+        try {
+            val pdfDoc = android.graphics.pdf.PdfDocument()
+            val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            var page = pdfDoc.startPage(pageInfo)
+            var canvas = page.canvas
+
+            val headerBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(8, 47, 73) } // GovNavy900
+            val accentPaint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(217, 119, 6) } // Gold/Amber
+            val titlePaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.WHITE
+                textSize = 15f
+                isFakeBoldText = true
+                isAntiAlias = true
+            }
+            val subPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(186, 230, 253) // GovSky200
+                textSize = 9.5f
+                isAntiAlias = true
+            }
+            val textPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(30, 41, 59)
+                textSize = 9.5f
+                isAntiAlias = true
+            }
+            val boldPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(15, 23, 42)
+                textSize = 9.5f
+                isFakeBoldText = true
+                isAntiAlias = true
+            }
+            val linePaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(226, 232, 240)
+                strokeWidth = 1f
+            }
+            val graySub = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(100, 116, 139)
+                textSize = 8.5f
+                isAntiAlias = true
+            }
+
+            // Top Header Banner
+            canvas.drawRect(0f, 0f, 595f, 65f, headerBg)
+            canvas.drawRect(0f, 65f, 595f, 68f, accentPaint)
+            canvas.drawText("iGOT Karmayogi • Top Active Learners Honor Roll", 30f, 32f, titlePaint)
+            val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+            val dateStr = sdf.format(Date())
+            canvas.drawText("Uttar Pradesh Police Training Analytics • Top ${targetList.size} Officers • As of $dateStr", 30f, 48f, subPaint)
+
+            var y = 84f
+
+            // Top 3 Podium Cards (if available)
+            if (targetList.size >= 3) {
+                val cardWidth = 168f
+                val cardHeight = 72f
+                val gap = 12f
+                val startX = 30f
+
+                val top3 = targetList.take(3)
+                val ranks = listOf("Rank 1 • GOLD MEDAL", "Rank 2 • SILVER MEDAL", "Rank 3 • BRONZE MEDAL")
+                val bgColors = listOf(
+                    android.graphics.Color.rgb(254, 243, 199), // Amber100
+                    android.graphics.Color.rgb(241, 245, 249), // Slate100
+                    android.graphics.Color.rgb(255, 237, 213)  // Orange100
+                )
+                val borderColors = listOf(
+                    android.graphics.Color.rgb(217, 119, 6),   // Amber600
+                    android.graphics.Color.rgb(148, 163, 184), // Slate400
+                    android.graphics.Color.rgb(234, 88, 12)    // Orange600
+                )
+                val rankTextColors = listOf(
+                    android.graphics.Color.rgb(180, 83, 9),
+                    android.graphics.Color.rgb(71, 85, 105),
+                    android.graphics.Color.rgb(194, 65, 12)
+                )
+
+                for (idx in 0 until 3) {
+                    val l = top3[idx]
+                    val x = startX + idx * (cardWidth + gap)
+                    val cardBg = android.graphics.Paint().apply { color = bgColors[idx] }
+                    val cardBorder = android.graphics.Paint().apply {
+                        color = borderColors[idx]
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.5f
+                    }
+
+                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 6f, 6f, cardBg)
+                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 6f, 6f, cardBorder)
+
+                    val rankPaint = android.graphics.Paint().apply {
+                        color = rankTextColors[idx]
+                        textSize = 8f
+                        isFakeBoldText = true
+                        isAntiAlias = true
+                    }
+                    canvas.drawText(ranks[idx], x + 8f, y + 15f, rankPaint)
+
+                    val namePaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(15, 23, 42)
+                        textSize = 10f
+                        isFakeBoldText = true
+                        isAntiAlias = true
+                    }
+                    val truncName = if (l.name.length > 20) l.name.take(18) + "..." else l.name
+                    canvas.drawText(truncName, x + 8f, y + 30f, namePaint)
+
+                    val metaPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(100, 116, 139)
+                        textSize = 8.5f
+                        isAntiAlias = true
+                    }
+                    val desigText = if (l.designation.length > 22) l.designation.take(20) + "..." else l.designation
+                    canvas.drawText(desigText, x + 8f, y + 44f, metaPaint)
+
+                    val badgePaint = android.graphics.Paint().apply {
+                        color = rankTextColors[idx]
+                        textSize = 10f
+                        isFakeBoldText = true
+                        isAntiAlias = true
+                    }
+                    canvas.drawText("${l.completedCount} Courses Completed", x + 8f, y + 61f, badgePaint)
+                }
+
+                y += cardHeight + 16f
+            }
+
+            fun drawTableHeader(c: android.graphics.Canvas, curY: Float) {
+                val thBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(241, 245, 249) }
+                c.drawRect(30f, curY, 565f, curY + 20f, thBg)
+                c.drawLine(30f, curY, 565f, curY, linePaint)
+                c.drawLine(30f, curY + 20f, 565f, curY + 20f, linePaint)
+
+                c.drawText("RANK", 36f, curY + 14f, boldPaint.apply { textSize = 8.5f })
+                c.drawText("OFFICER NAME", 80f, curY + 14f, boldPaint)
+                c.drawText("DESIGNATION", 270f, curY + 14f, boldPaint)
+                c.drawText("COMPLETED COURSES", 450f, curY + 14f, boldPaint)
+            }
+
+            drawTableHeader(canvas, y)
+            y += 22f
+
+            var pageNum = 1
+            for (i in targetList.indices) {
+                if (y > 785f) {
+                    canvas.drawText("Page $pageNum • iGOT Karmayogi UP Police Learning Analytics • Confidential", 30f, 820f, graySub)
+                    pdfDoc.finishPage(page)
+
+                    pageNum++
+                    val nextPageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, pageNum).create()
+                    page = pdfDoc.startPage(nextPageInfo)
+                    canvas = page.canvas
+
+                    canvas.drawRect(0f, 0f, 595f, 38f, headerBg)
+                    canvas.drawText("iGOT Karmayogi • Top Active Learners Honor Roll (Page $pageNum)", 30f, 24f, titlePaint.apply { textSize = 11.5f })
+                    y = 50f
+                    drawTableHeader(canvas, y)
+                    y += 22f
+                }
+
+                val l = targetList[i]
+                val rank = i + 1
+
+                if (i % 2 == 1) {
+                    val altBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(248, 250, 252) }
+                    canvas.drawRect(30f, y, 565f, y + 19f, altBg)
+                }
+
+                val rankColor = when (rank) {
+                    1 -> android.graphics.Color.rgb(217, 119, 6)
+                    2 -> android.graphics.Color.rgb(100, 116, 139)
+                    3 -> android.graphics.Color.rgb(194, 65, 12)
+                    else -> android.graphics.Color.rgb(30, 41, 59)
+                }
+                canvas.drawText("#$rank", 36f, y + 13f, boldPaint.apply { color = rankColor; textSize = 9f })
+
+                val oName = if (l.name.length > 28) l.name.take(26) + "..." else l.name
+                canvas.drawText(oName, 80f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 9f })
+
+                val desig = if (l.designation.length > 28) l.designation.take(26) + "..." else l.designation
+                canvas.drawText(desig, 270f, y + 13f, textPaint.apply { textSize = 8.5f })
+
+                val countText = "${l.completedCount} Completed"
+                canvas.drawText(countText, 460f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(5, 150, 105); textSize = 9f })
+
+                y += 19f
+                canvas.drawLine(30f, y, 565f, y, linePaint)
+            }
+
+            canvas.drawText("Page $pageNum • iGOT Karmayogi UP Police Learning Analytics • Generated via IgotTool", 30f, 820f, graySub)
+            pdfDoc.finishPage(page)
+
+            FileOutputStream(tempFile).use { fos ->
+                pdfDoc.writeTo(fos)
+            }
+            pdfDoc.close()
+
+            return exportFileAndPrompt(context, finalFileName, tempFile, MIME_PDF)
+        } catch (e: Exception) {
+            return "PDF Export failed: ${e.localizedMessage ?: "Unknown error"}"
         }
     }
 

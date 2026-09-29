@@ -10,9 +10,12 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.lifecycleScope
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.theme.GovLearningTheme
@@ -33,17 +36,25 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsState()
+            val currentDensity = LocalDensity.current
+            val customDensity = Density(
+                density = currentDensity.density,
+                fontScale = currentDensity.fontScale * state.fontScale
+            )
+
             GovLearningTheme(darkTheme = state.isDarkMode) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    DashboardScreen(
-                        viewModel = viewModel,
-                        onImportUris = { uris ->
-                            handleImportUris(uris)
-                        }
-                    )
+                CompositionLocalProvider(LocalDensity provides customDensity) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        DashboardScreen(
+                            viewModel = viewModel,
+                            onImportUris = { uris ->
+                                handleImportUris(uris)
+                            }
+                        )
+                    }
                 }
             }
         }

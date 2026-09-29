@@ -19,7 +19,8 @@ data class DriveFolderItem(
     val name: String,
     val directUrl: String,
     val isProgressCandidate: Boolean,
-    val isMasterCandidate: Boolean
+    val isMasterCandidate: Boolean,
+    val isAssessmentCandidate: Boolean = false
 )
 
 private data class StreamResult(
@@ -353,12 +354,17 @@ object CloudSyncService {
 
     fun isLikelyProgressName(name: String): Boolean {
         val lower = name.lowercase()
-        return lower.contains("progress") || lower.contains("content") || lower.contains("course") || lower.contains("training") || lower.contains("track")
+        return (lower.contains("progress") || lower.contains("consumption") || lower.contains("content") || lower.contains("course") || lower.contains("training") || lower.contains("enrollment") || lower.contains("track")) && !lower.contains("assessment")
     }
 
     fun isLikelyMasterName(name: String): Boolean {
         val lower = name.lowercase()
-        return lower.contains("master") || lower.contains("officer") || lower.contains("directory") || lower.contains("user") || lower.contains("emp") || lower.contains("pno")
+        return (lower.contains("master") || lower.contains("userreport") || lower.contains("officer") || lower.contains("directory") || lower.contains("user") || lower.contains("emp") || lower.contains("pno")) && !lower.contains("assessment")
+    }
+
+    fun isLikelyAssessmentName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.contains("assessment") || lower.contains("quiz") || lower.contains("test") || lower.contains("score") || lower.contains("result")
     }
 
     suspend fun fetchFilesInDriveFolder(folderUrlOrId: String): Result<List<DriveFolderItem>> = withContext(Dispatchers.IO) {
@@ -390,7 +396,31 @@ object CloudSyncService {
                 if (code in 200..299) {
                     val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
 
-                    // 1. Look for href="/file/d/{id}/view" or href="https://drive.google.com/file/d/{id}/view"
+                    // 1. Google Drive embedded folder flip-entry-title matching (handles nested visual/icon tags)
+                    val flipPattern = Pattern.compile("""/file/d/([a-zA-Z0-9_-]+)/[^\"]*.*?class=[\"']flip-entry-title[\"']>([^<]+)<""", Pattern.DOTALL)
+                    val flipMatcher = flipPattern.matcher(html)
+                    while (flipMatcher.find()) {
+                        val fileId = flipMatcher.group(1)
+                        val fileName = flipMatcher.group(2)?.trim() ?: ""
+                        if (!fileId.isNullOrEmpty() && fileName.isNotEmpty() && !itemsMap.containsKey(fileId)) {
+                            val directUrl = "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0"
+                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName), isLikelyAssessmentName(fileName))
+                        }
+                    }
+
+                    // 2. id="entry-{id}" followed by flip-entry-title
+                    val entryPattern = Pattern.compile("""id=[\"']entry-([a-zA-Z0-9_-]+)[\"'][^\"]*.*?class=[\"']flip-entry-title[\"']>([^<]+)<""", Pattern.DOTALL)
+                    val entryMatcher = entryPattern.matcher(html)
+                    while (entryMatcher.find()) {
+                        val fileId = entryMatcher.group(1)
+                        val fileName = entryMatcher.group(2)?.trim() ?: ""
+                        if (!fileId.isNullOrEmpty() && fileName.isNotEmpty() && !itemsMap.containsKey(fileId)) {
+                            val directUrl = "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0"
+                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName), isLikelyAssessmentName(fileName))
+                        }
+                    }
+
+                    // 3. Fallback direct regex: /file/d/{id}/view
                     val filePattern = Pattern.compile("""/file/d/([a-zA-Z0-9-_]+)/[^"]*"[^>]*>([^<]+)<""")
                     val matcher = filePattern.matcher(html)
                     while (matcher.find()) {
@@ -398,23 +428,11 @@ object CloudSyncService {
                         val fileName = matcher.group(2)?.trim() ?: ""
                         if (!fileId.isNullOrEmpty() && fileName.isNotEmpty() && !itemsMap.containsKey(fileId)) {
                             val directUrl = "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0"
-                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName))
+                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName), isLikelyAssessmentName(fileName))
                         }
                     }
 
-                    // 2. Look for entry elements: data-id="{id}" or title="{name}"
-                    val entryPattern = Pattern.compile("""data-id="([a-zA-Z0-9-_]{25,})"[^>]*title="([^"]+)"""")
-                    val entryMatcher = entryPattern.matcher(html)
-                    while (entryMatcher.find()) {
-                        val fileId = entryMatcher.group(1)
-                        val fileName = entryMatcher.group(2)?.trim() ?: ""
-                        if (!fileId.isNullOrEmpty() && fileName.isNotEmpty() && !itemsMap.containsKey(fileId)) {
-                            val directUrl = "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0"
-                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName))
-                        }
-                    }
-
-                    // 3. Script JSON array parsing: ["ID", null, "Name.csv"] or ["ID", "Name.xlsx"]
+                    // 4. Script JSON array parsing: ["ID", null, "Name.csv"] or ["ID", "Name.xlsx"]
                     val jsonPattern = Pattern.compile("""\["([a-zA-Z0-9-_]{25,})",\s*(?:null|\[.*?\]),\s*"([^"\\]+\.(?:csv|xlsx|xls|tsv))"""", Pattern.CASE_INSENSITIVE)
                     val jsonMatcher = jsonPattern.matcher(html)
                     while (jsonMatcher.find()) {
@@ -422,7 +440,7 @@ object CloudSyncService {
                         val fileName = jsonMatcher.group(2)?.trim() ?: ""
                         if (!fileId.isNullOrEmpty() && fileName.isNotEmpty() && !itemsMap.containsKey(fileId)) {
                             val directUrl = "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0"
-                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName))
+                            itemsMap[fileId] = DriveFolderItem(fileId, fileName, directUrl, isLikelyProgressName(fileName), isLikelyMasterName(fileName), isLikelyAssessmentName(fileName))
                         }
                     }
 

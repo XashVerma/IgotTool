@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.JsonReader
 import com.example.model.MasterOfficer
 import com.example.model.TrainingRecord
+import com.example.model.UserAssessmentRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,12 +21,14 @@ object DataPersistenceManager {
     private const val KEY_FOLDER_URL = "key_folder_url"
     private const val KEY_LAST_TIMESTAMP = "key_last_timestamp"
     private const val KEY_ORIGINAL_REPORT_DATE = "key_original_report_date"
+    private const val KEY_FONT_SCALE = "key_font_scale"
     private const val CACHE_FILE_NAME = "igot_cached_dataset.json"
+    private const val ASSESSMENTS_FILE_NAME = "igot_cached_assessments.json"
 
     // Default to user's provided Google Drive links so they are instantly accessible
     const val DEFAULT_PROGRESS_URL = "https://drive.google.com/file/d/1v-IEOejWfUB7NLj6FmtCyCF4GwDW6WnP/view?usp=drivesdk"
     const val DEFAULT_MASTER_URL = "https://drive.google.com/file/d/1ng8AGw5MK6tJPa-JrDhr6HmkPNnzJ2WE/view?usp=sharing"
-    const val DEFAULT_FOLDER_URL = ""
+    const val DEFAULT_FOLDER_URL = "https://drive.google.com/drive/folders/1oiJPpMXGC9q1oaXX79OlQvfkCiO4OGJU"
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -36,7 +39,8 @@ object DataPersistenceManager {
     }
 
     fun getFolderUrl(context: Context): String {
-        return getPrefs(context).getString(KEY_FOLDER_URL, "") ?: ""
+        val stored = getPrefs(context).getString(KEY_FOLDER_URL, "") ?: ""
+        return stored.ifEmpty { DEFAULT_FOLDER_URL }
     }
 
     fun saveUrls(context: Context, progressUrl: String, masterUrl: String) {
@@ -73,6 +77,14 @@ object DataPersistenceManager {
 
     fun getOriginalReportDate(context: Context): String {
         return getPrefs(context).getString(KEY_ORIGINAL_REPORT_DATE, "") ?: ""
+    }
+
+    fun saveFontScale(context: Context, scale: Float) {
+        getPrefs(context).edit().putFloat(KEY_FONT_SCALE, scale).apply()
+    }
+
+    fun getFontScale(context: Context): Float {
+        return getPrefs(context).getFloat(KEY_FONT_SCALE, 1.0f)
     }
 
     fun generateCurrentTimestamp(): String {
@@ -331,10 +343,94 @@ object DataPersistenceManager {
         )
     }
 
+    suspend fun saveAssessments(context: Context, assessments: List<UserAssessmentRecord>) = withContext(Dispatchers.IO) {
+        try {
+            val file = File(context.filesDir, ASSESSMENTS_FILE_NAME)
+            file.bufferedWriter(Charsets.UTF_8, 32768).use { w ->
+                w.write("[\n")
+                for (i in assessments.indices) {
+                    if (i > 0) w.write(",\n")
+                    val a = assessments[i]
+                    w.write("{")
+                    w.write("\"u\":\"${escapeJson(a.userId)}\",")
+                    w.write("\"n\":\"${escapeJson(a.fullName)}\",")
+                    w.write("\"d\":\"${escapeJson(a.designation)}\",")
+                    w.write("\"e\":\"${escapeJson(a.email)}\",")
+                    w.write("\"p\":\"${escapeJson(a.phone)}\",")
+                    w.write("\"pno\":\"${escapeJson(a.pno)}\",")
+                    w.write("\"an\":\"${escapeJson(a.assessmentName)}\",")
+                    w.write("\"at\":\"${escapeJson(a.assessmentType)}\",")
+                    w.write("\"pr\":\"${escapeJson(a.provider)}\",")
+                    w.write("\"c\":\"${escapeJson(a.courseName)}\",")
+                    w.write("\"cid\":\"${escapeJson(a.courseId)}\",")
+                    w.write("\"dur\":\"${escapeJson(a.assessmentDuration)}\",")
+                    w.write("\"lad\":\"${escapeJson(a.lastAttemptedDate)}\",")
+                    w.write("\"lp\":${a.latestPercentage},")
+                    w.write("\"cp\":${a.cutoffPercentage},")
+                    w.write("\"pass\":\"${escapeJson(a.pass)}\",")
+                    w.write("\"tq\":${a.totalQuestions},")
+                    w.write("\"ir\":${a.incorrectResponses},")
+                    w.write("\"uq\":${a.unattemptedQuestions},")
+                    w.write("\"ret\":${a.retakes},")
+                    w.write("\"mdo\":\"${escapeJson(a.mdoName)}\",")
+                    w.write("\"dept\":\"${escapeJson(a.department)}\",")
+                    w.write("\"rd\":\"${escapeJson(a.reportDate)}\"")
+                    w.write("}")
+                }
+                w.write("\n]")
+            }
+        } catch (_: Exception) {}
+    }
+
+    suspend fun loadAssessments(context: Context): List<UserAssessmentRecord> = withContext(Dispatchers.IO) {
+        try {
+            val file = File(context.filesDir, ASSESSMENTS_FILE_NAME)
+            if (!file.exists()) return@withContext emptyList()
+            val text = file.readText(Charsets.UTF_8)
+            val arr = org.json.JSONArray(text)
+            val list = ArrayList<UserAssessmentRecord>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    UserAssessmentRecord(
+                        userId = obj.optString("u", ""),
+                        fullName = obj.optString("n", ""),
+                        designation = obj.optString("d", ""),
+                        email = obj.optString("e", ""),
+                        phone = obj.optString("p", ""),
+                        pno = obj.optString("pno", ""),
+                        assessmentName = obj.optString("an", ""),
+                        assessmentType = obj.optString("at", ""),
+                        provider = obj.optString("pr", ""),
+                        courseName = obj.optString("c", ""),
+                        courseId = obj.optString("cid", ""),
+                        assessmentDuration = obj.optString("dur", ""),
+                        lastAttemptedDate = obj.optString("lad", ""),
+                        latestPercentage = obj.optDouble("lp", 0.0).toFloat(),
+                        cutoffPercentage = obj.optDouble("cp", 0.0).toFloat(),
+                        pass = obj.optString("pass", "No"),
+                        totalQuestions = obj.optInt("tq", 0),
+                        incorrectResponses = obj.optInt("ir", 0),
+                        unattemptedQuestions = obj.optInt("uq", 0),
+                        retakes = obj.optInt("ret", 0),
+                        mdoName = obj.optString("mdo", ""),
+                        department = obj.optString("dept", ""),
+                        reportDate = obj.optString("rd", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun clearDataset(context: Context) = withContext(Dispatchers.IO) {
         try {
             val file = File(context.filesDir, CACHE_FILE_NAME)
             if (file.exists()) file.delete()
+            val aFile = File(context.filesDir, ASSESSMENTS_FILE_NAME)
+            if (aFile.exists()) aFile.delete()
             getPrefs(context).edit().remove(KEY_LAST_TIMESTAMP).apply()
         } catch (_: Exception) {}
     }

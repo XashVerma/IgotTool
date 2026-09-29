@@ -3,6 +3,7 @@ package com.example.data
 import android.util.Xml
 import com.example.model.MasterOfficer
 import com.example.model.TrainingRecord
+import com.example.model.UserAssessmentRecord
 import org.xmlpull.v1.XmlPullParser
 import java.io.*
 import java.util.zip.ZipInputStream
@@ -10,6 +11,7 @@ import java.util.zip.ZipInputStream
 sealed class IngestResult {
     data class ProgressData(val records: List<TrainingRecord>, val reportDate: String = "") : IngestResult()
     data class MasterData(val officers: List<MasterOfficer>, val reportDate: String = "") : IngestResult()
+    data class AssessmentData(val records: List<UserAssessmentRecord>, val reportDate: String = "") : IngestResult()
     data class Error(val message: String) : IngestResult()
 }
 
@@ -102,7 +104,21 @@ object CsvParser {
         val delimiter = detectDelimiter(headerLine!!)
         val headers = parseLine(headerLine!!, delimiter).map { it.trim() }
 
-        val hasProgressField = headers.any {
+        val isAssessmentReport = headers.any {
+            it.equals("Assessment Name", ignoreCase = true) ||
+            it.equals("Assessment_Name", ignoreCase = true) ||
+            it.equals("Assessment Type", ignoreCase = true) ||
+            it.equals("Assessment_Type", ignoreCase = true) ||
+            it.equals("Cut off Percentage", ignoreCase = true) ||
+            it.equals("Cut_off_Percentage", ignoreCase = true) ||
+            it.equals("Latest Percentage Achieved", ignoreCase = true) ||
+            it.equals("Latest_Percentage_Achieved", ignoreCase = true) ||
+            it.equals("Total Questions", ignoreCase = true) ||
+            it.equals("Total_Questions", ignoreCase = true) ||
+            it.equals("Assessment Duration", ignoreCase = true)
+        }
+
+        val hasProgressField = !isAssessmentReport && headers.any {
             it.equals("Content_Name", ignoreCase = true) ||
             it.equals("Course_Name", ignoreCase = true) ||
             it.equals("Content Name", ignoreCase = true) ||
@@ -113,15 +129,87 @@ object CsvParser {
             it.equals("Progress_Percentage", ignoreCase = true)
         }
 
+        val userIdIdx = findColIndex(headers, listOf("User ID", "User_ID", "UserId", "User_Id", "userID"))
         val pnoIdx = findColIndex(headers, listOf("Employee Id", "Employee_Id", "empId", "PNO", "pno", "EmployeeId", "Pno", "User_PNO"))
         val phoneIdx = findColIndex(headers, listOf("Phone_Number", "Phone", "Mobile", "mobile", "Contact", "Phone_No", "User_Phone"))
         val nameIdx = findColIndex(headers, listOf("Full_Name", "Full Name", "Name", "User_Name", "Officer_Name", "Officer Name"))
         val desigIdx = findColIndex(headers, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
         val postIdx = findColIndex(headers, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
-        val emailIdx = findColIndex(headers, listOf("Email", "email", "Mail", "Email_Address"))
+        val emailIdx = findColIndex(headers, listOf("Email", "email", "Mail", "Email_Address", "E mail", "E-mail"))
 
         val repDateIdx = findColIndex(headers, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
         var extractedReportDate = ""
+
+        if (isAssessmentReport) {
+            val assessTestNameIdx = findColIndex(headers, listOf("Assessment Name", "Assessment_Name", "Assessment"))
+            val assessTypeIdx = findColIndex(headers, listOf("Assessment Type", "Assessment_Type"))
+            val assessProviderIdx = findColIndex(headers, listOf("Assessment/Content Provider", "Assessment Provider", "Content Provider", "Provider"))
+            val assessCourseNameIdx = findColIndex(headers, listOf("Course Name", "Course_Name", "Content Name", "Content_Name", "Course"))
+            val assessCourseIdIdx = findColIndex(headers, listOf("Course ID", "Course_Id", "CourseId", "Content ID"))
+            val assessDurationIdx = findColIndex(headers, listOf("Assessment Duration", "Duration", "Time"))
+            val assessLastAttemptIdx = findColIndex(headers, listOf("Last Attempted Date", "Last_Attempted_Date", "Attempted Date", "Attempt Date"))
+            val assessLatestPctIdx = findColIndex(headers, listOf("Latest Percentage Achieved", "Latest_Percentage_Achieved", "Percentage Achieved", "Latest Percentage"))
+            val assessCutoffIdx = findColIndex(headers, listOf("Cut off Percentage", "Cut_off_Percentage", "Cutoff Percentage", "Cutoff"))
+            val assessPassIdx = findColIndex(headers, listOf("Pass", "Passed", "Result", "Status"))
+            val assessTotalQIdx = findColIndex(headers, listOf("Total Questions", "Total_Questions", "Total Question"))
+            val assessIncorrectQIdx = findColIndex(headers, listOf("No of Incorrect Responses", "Incorrect Responses", "Incorrect", "Wrong Answers"))
+            val assessUnattemptedQIdx = findColIndex(headers, listOf("Unattempted Questions", "Unattempted", "Skipped"))
+            val assessRetakesIdx = findColIndex(headers, listOf("No of Retakes", "Retakes", "Retake Count"))
+            val assessMdoIdx = findColIndex(headers, listOf("MDO_Name", "MDO Name", "MDO", "Ministry"))
+            val assessDeptIdx = findColIndex(headers, listOf("Department", "Dept", "Organisation", "Organization"))
+
+            val assessmentList = ArrayList<UserAssessmentRecord>(2048)
+            var lineIndex = 0
+            var line: String?
+
+            while (reader.readLine().also { line = it } != null) {
+                val rowStr = line?.trim()
+                if (rowStr.isNullOrEmpty()) continue
+                val row = parseLine(rowStr, delimiter)
+                if (row.isEmpty()) continue
+                lineIndex++
+
+                if (extractedReportDate.isEmpty() && repDateIdx != -1) {
+                    val rd = getCell(row, repDateIdx)
+                    if (rd.isNotEmpty()) extractedReportDate = rd
+                }
+
+                val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
+                val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
+                val name = getCell(row, nameIdx)
+                val course = getCell(row, assessCourseNameIdx).ifEmpty { "General Training" }
+
+                assessmentList.add(
+                    UserAssessmentRecord(
+                        userId = pool(getCell(row, userIdIdx)),
+                        fullName = pool(name),
+                        designation = pool(cleanDesignation(getCell(row, desigIdx))),
+                        email = pool(getCell(row, emailIdx)),
+                        phone = phone,
+                        pno = pno,
+                        assessmentName = pool(getCell(row, assessTestNameIdx).ifEmpty { "Assessment" }),
+                        assessmentType = pool(getCell(row, assessTypeIdx).ifEmpty { "Course Assessment" }),
+                        provider = pool(getCell(row, assessProviderIdx)),
+                        courseName = pool(course),
+                        courseId = pool(getCell(row, assessCourseIdIdx)),
+                        assessmentDuration = pool(getCell(row, assessDurationIdx).ifEmpty { "—" }),
+                        lastAttemptedDate = pool(getCell(row, assessLastAttemptIdx).ifEmpty { "—" }),
+                        latestPercentage = getCell(row, assessLatestPctIdx).replace("%", "").trim().toFloatOrNull() ?: 0f,
+                        cutoffPercentage = getCell(row, assessCutoffIdx).replace("%", "").trim().toFloatOrNull() ?: 0f,
+                        pass = pool(getCell(row, assessPassIdx).ifEmpty { "Yes" }),
+                        totalQuestions = getCell(row, assessTotalQIdx).toIntOrNull() ?: 0,
+                        incorrectResponses = getCell(row, assessIncorrectQIdx).toIntOrNull() ?: 0,
+                        unattemptedQuestions = getCell(row, assessUnattemptedQIdx).toIntOrNull() ?: 0,
+                        retakes = getCell(row, assessRetakesIdx).toIntOrNull() ?: 0,
+                        mdoName = pool(getCell(row, assessMdoIdx)),
+                        department = pool(getCell(row, assessDeptIdx)),
+                        reportDate = pool(extractedReportDate)
+                    )
+                )
+            }
+
+            return IngestResult.AssessmentData(assessmentList, extractedReportDate)
+        }
 
         return if (hasProgressField) {
             val courseIdx = findColIndex(headers, listOf("Content_Name", "Content Name", "Course_Name", "Course Name", "Course", "Content"))
@@ -195,7 +283,8 @@ object CsvParser {
                         enrolledOn = enrolledOn,
                         batchName = batchName,
                         certificateGenerated = certGen,
-                        certificateId = certId
+                        certificateId = certId,
+                        userId = pool(getCell(row, userIdIdx))
                     )
                 } else {
                     val isComp = status.equals("completed", true) || pctFloat >= 100f ||
@@ -244,7 +333,7 @@ object CsvParser {
 
                 officersList.add(
                     MasterOfficer(
-                        id = "M_$lineIndex",
+                        id = pool(getCell(row, userIdIdx).ifEmpty { "M_$lineIndex" }),
                         canonicalKey = key,
                         name = pool(name.ifEmpty { "Officer $lineIndex" }),
                         designation = desig,
@@ -288,7 +377,9 @@ object CsvParser {
             }
 
             var headers: List<String>? = null
+            var isAssessmentReport = false
             var hasProgressField = false
+            var userIdIdx = -1
             var pnoIdx = -1
             var phoneIdx = -1
             var nameIdx = -1
@@ -297,6 +388,24 @@ object CsvParser {
             var emailIdx = -1
             var repDateIdx = -1
             var extractedReportDate = ""
+
+            // Assessment specific indices
+            var assessTestNameIdx = -1
+            var assessTypeIdx = -1
+            var assessProviderIdx = -1
+            var assessCourseNameIdx = -1
+            var assessCourseIdIdx = -1
+            var assessDurationIdx = -1
+            var assessLastAttemptIdx = -1
+            var assessLatestPctIdx = -1
+            var assessCutoffIdx = -1
+            var assessPassIdx = -1
+            var assessTotalQIdx = -1
+            var assessIncorrectQIdx = -1
+            var assessUnattemptedQIdx = -1
+            var assessRetakesIdx = -1
+            var assessMdoIdx = -1
+            var assessDeptIdx = -1
 
             // Progress specific indices
             var courseIdx = -1
@@ -312,6 +421,7 @@ object CsvParser {
             var regDateIdx = -1
             var karmaIdx = -1
 
+            val assessmentList = ArrayList<UserAssessmentRecord>(2048)
             val progressDedupMap = LinkedHashMap<String, TrainingRecord>(4096)
             val masterList = ArrayList<MasterOfficer>(2048)
             var lineIndex = 0
@@ -324,7 +434,21 @@ object CsvParser {
                         readSheetRows(zis, sharedStrings) { row ->
                             if (headers == null) {
                                 headers = row.map { it.trim() }
-                                hasProgressField = headers!!.any {
+                                isAssessmentReport = headers!!.any {
+                                    it.equals("Assessment Name", ignoreCase = true) ||
+                                    it.equals("Assessment_Name", ignoreCase = true) ||
+                                    it.equals("Assessment Type", ignoreCase = true) ||
+                                    it.equals("Assessment_Type", ignoreCase = true) ||
+                                    it.equals("Cut off Percentage", ignoreCase = true) ||
+                                    it.equals("Cut_off_Percentage", ignoreCase = true) ||
+                                    it.equals("Latest Percentage Achieved", ignoreCase = true) ||
+                                    it.equals("Latest_Percentage_Achieved", ignoreCase = true) ||
+                                    it.equals("Total Questions", ignoreCase = true) ||
+                                    it.equals("Total_Questions", ignoreCase = true) ||
+                                    it.equals("Assessment Duration", ignoreCase = true)
+                                }
+
+                                hasProgressField = !isAssessmentReport && headers!!.any {
                                     it.equals("Content_Name", ignoreCase = true) ||
                                     it.equals("Course_Name", ignoreCase = true) ||
                                     it.equals("Content Name", ignoreCase = true) ||
@@ -335,15 +459,33 @@ object CsvParser {
                                     it.equals("Progress_Percentage", ignoreCase = true)
                                 }
 
+                                userIdIdx = findColIndex(headers!!, listOf("User ID", "User_ID", "UserId", "User_Id", "userID"))
                                 pnoIdx = findColIndex(headers!!, listOf("Employee Id", "Employee_Id", "empId", "PNO", "pno", "EmployeeId", "Pno", "User_PNO"))
                                 phoneIdx = findColIndex(headers!!, listOf("Phone_Number", "Phone", "Mobile", "mobile", "Contact", "Phone_No", "User_Phone"))
                                 nameIdx = findColIndex(headers!!, listOf("Full_Name", "Full Name", "Name", "User_Name", "Officer_Name", "Officer Name"))
                                 desigIdx = findColIndex(headers!!, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
                                 postIdx = findColIndex(headers!!, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
-                                emailIdx = findColIndex(headers!!, listOf("Email", "email", "Mail", "Email_Address"))
+                                emailIdx = findColIndex(headers!!, listOf("Email", "email", "Mail", "Email_Address", "E mail", "E-mail"))
                                 repDateIdx = findColIndex(headers!!, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
 
-                                if (hasProgressField) {
+                                if (isAssessmentReport) {
+                                    assessTestNameIdx = findColIndex(headers!!, listOf("Assessment Name", "Assessment_Name", "Assessment"))
+                                    assessTypeIdx = findColIndex(headers!!, listOf("Assessment Type", "Assessment_Type"))
+                                    assessProviderIdx = findColIndex(headers!!, listOf("Assessment/Content Provider", "Assessment Provider", "Content Provider", "Provider"))
+                                    assessCourseNameIdx = findColIndex(headers!!, listOf("Course Name", "Course_Name", "Content Name", "Content_Name", "Course"))
+                                    assessCourseIdIdx = findColIndex(headers!!, listOf("Course ID", "Course_Id", "CourseId", "Content ID"))
+                                    assessDurationIdx = findColIndex(headers!!, listOf("Assessment Duration", "Duration", "Time"))
+                                    assessLastAttemptIdx = findColIndex(headers!!, listOf("Last Attempted Date", "Last_Attempted_Date", "Attempted Date", "Attempt Date"))
+                                    assessLatestPctIdx = findColIndex(headers!!, listOf("Latest Percentage Achieved", "Latest_Percentage_Achieved", "Percentage Achieved", "Latest Percentage"))
+                                    assessCutoffIdx = findColIndex(headers!!, listOf("Cut off Percentage", "Cut_off_Percentage", "Cutoff Percentage", "Cutoff"))
+                                    assessPassIdx = findColIndex(headers!!, listOf("Pass", "Passed", "Result", "Status"))
+                                    assessTotalQIdx = findColIndex(headers!!, listOf("Total Questions", "Total_Questions", "Total Question"))
+                                    assessIncorrectQIdx = findColIndex(headers!!, listOf("No of Incorrect Responses", "Incorrect Responses", "Incorrect", "Wrong Answers"))
+                                    assessUnattemptedQIdx = findColIndex(headers!!, listOf("Unattempted Questions", "Unattempted", "Skipped"))
+                                    assessRetakesIdx = findColIndex(headers!!, listOf("No of Retakes", "Retakes", "Retake Count"))
+                                    assessMdoIdx = findColIndex(headers!!, listOf("MDO_Name", "MDO Name", "MDO", "Ministry"))
+                                    assessDeptIdx = findColIndex(headers!!, listOf("Department", "Dept", "Organisation", "Organization"))
+                                } else if (hasProgressField) {
                                     courseIdx = findColIndex(headers!!, listOf("Content_Name", "Content Name", "Course_Name", "Course Name", "Course", "Content"))
                                     pctIdx = findColIndex(headers!!, listOf("Content_Progress_Percentage", "Content Progress Percentage", "Progress", "Percentage", "Progress_Pct", "Progress_Percentage"))
                                     statusIdx = findColIndex(headers!!, listOf("Status", "Course_Status", "Progress_Status"))
@@ -370,7 +512,36 @@ object CsvParser {
                                 val desig = pool(cleanDesignation(getCell(row, desigIdx)))
                                 val post = pool(cleanPosting(getCell(row, postIdx)))
 
-                                if (hasProgressField) {
+                                if (isAssessmentReport) {
+                                    val course = getCell(row, assessCourseNameIdx).ifEmpty { "General Training" }
+                                    assessmentList.add(
+                                        UserAssessmentRecord(
+                                            userId = pool(getCell(row, userIdIdx)),
+                                            fullName = pool(name),
+                                            designation = pool(cleanDesignation(getCell(row, desigIdx))),
+                                            email = pool(getCell(row, emailIdx)),
+                                            phone = phone,
+                                            pno = pno,
+                                            assessmentName = pool(getCell(row, assessTestNameIdx).ifEmpty { "Assessment" }),
+                                            assessmentType = pool(getCell(row, assessTypeIdx).ifEmpty { "Course Assessment" }),
+                                            provider = pool(getCell(row, assessProviderIdx)),
+                                            courseName = pool(course),
+                                            courseId = pool(getCell(row, assessCourseIdIdx)),
+                                            assessmentDuration = pool(getCell(row, assessDurationIdx).ifEmpty { "—" }),
+                                            lastAttemptedDate = pool(getCell(row, assessLastAttemptIdx).ifEmpty { "—" }),
+                                            latestPercentage = getCell(row, assessLatestPctIdx).replace("%", "").trim().toFloatOrNull() ?: 0f,
+                                            cutoffPercentage = getCell(row, assessCutoffIdx).replace("%", "").trim().toFloatOrNull() ?: 0f,
+                                            pass = pool(getCell(row, assessPassIdx).ifEmpty { "Yes" }),
+                                            totalQuestions = getCell(row, assessTotalQIdx).toIntOrNull() ?: 0,
+                                            incorrectResponses = getCell(row, assessIncorrectQIdx).toIntOrNull() ?: 0,
+                                            unattemptedQuestions = getCell(row, assessUnattemptedQIdx).toIntOrNull() ?: 0,
+                                            retakes = getCell(row, assessRetakesIdx).toIntOrNull() ?: 0,
+                                            mdoName = pool(getCell(row, assessMdoIdx)),
+                                            department = pool(getCell(row, assessDeptIdx)),
+                                            reportDate = pool(extractedReportDate)
+                                        )
+                                    )
+                                } else if (hasProgressField) {
                                     val course = pool(getCell(row, courseIdx).ifEmpty { "General Training" })
                                     val rawPct = getCell(row, pctIdx).replace("%", "").trim()
                                     val pctFloat = rawPct.toFloatOrNull() ?: 0f
@@ -411,7 +582,8 @@ object CsvParser {
                                             enrolledOn = enrolledOn,
                                             batchName = batchName,
                                             certificateGenerated = certGen,
-                                            certificateId = certId
+                                            certificateId = certId,
+                                            userId = pool(getCell(row, userIdIdx))
                                         )
                                     } else {
                                         val isComp = status.equals("completed", true) || pctFloat >= 100f ||
@@ -431,7 +603,7 @@ object CsvParser {
                                 } else {
                                     masterList.add(
                                         MasterOfficer(
-                                            id = "M_$lineIndex",
+                                            id = pool(getCell(row, userIdIdx).ifEmpty { "M_$lineIndex" }),
                                             canonicalKey = key,
                                             name = pool(name.ifEmpty { "Officer $lineIndex" }),
                                             designation = desig,
@@ -453,7 +625,11 @@ object CsvParser {
             }
 
             if (headers == null) {
-                return IngestResult.Error("Excel file has no rows or invalid format")
+                return IngestResult.Error("Excel spreadsheet (.xlsx) contained no readable rows or headers")
+            }
+
+            if (isAssessmentReport) {
+                return IngestResult.AssessmentData(assessmentList, extractedReportDate)
             }
 
             return if (hasProgressField) {

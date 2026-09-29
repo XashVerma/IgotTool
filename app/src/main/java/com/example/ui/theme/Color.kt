@@ -5,8 +5,13 @@ import androidx.compose.ui.graphics.Color
 val GovNavy900 = Color(0xFF082F49)
 val GovNavy800 = Color(0xFF0C4A6E)
 val GovNavy700 = Color(0xFF075985)
+val GovSky900 = Color(0xFF0C4A6E)
+val GovSky800 = Color(0xFF075985)
+val GovSky700 = Color(0xFF0369A1)
 val GovSky600 = Color(0xFF0284C7)
 val GovSky500 = Color(0xFF0EA5E9)
+val GovSky300 = Color(0xFF7DD3FC)
+val GovSky200 = Color(0xFFBAE6FD)
 val GovSky100 = Color(0xFFE0F2FE)
 val GovSky50 = Color(0xFFF0F9FF)
 

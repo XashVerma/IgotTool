@@ -37,7 +37,8 @@ data class TrainingRecord(
     val batchName: String = "Main",
     val certificateGenerated: String = "No",
     val certificateId: String = "—",
-    val duplicateReason: String = ""
+    val duplicateReason: String = "",
+    val userId: String = ""
 )
 
 data class MasterOfficer(
@@ -111,4 +112,30 @@ data class TimelineMonth(
     val completedCount: Int,
     val totalCount: Int,
     val courseNames: List<String>
+)
+
+data class UserAssessmentRecord(
+    val userId: String = "",
+    val fullName: String = "",
+    val designation: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val pno: String = "",
+    val assessmentName: String = "",
+    val assessmentType: String = "",
+    val provider: String = "",
+    val courseName: String = "",
+    val courseId: String = "",
+    val assessmentDuration: String = "",
+    val lastAttemptedDate: String = "",
+    val latestPercentage: Float = 0f,
+    val cutoffPercentage: Float = 0f,
+    val pass: String = "No",
+    val totalQuestions: Int = 0,
+    val incorrectResponses: Int = 0,
+    val unattemptedQuestions: Int = 0,
+    val retakes: Int = 0,
+    val mdoName: String = "",
+    val department: String = "",
+    val reportDate: String = ""
 )
