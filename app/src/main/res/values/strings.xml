@@ -13,7 +13,7 @@
     <string name="courses">Courses</string>
     <string name="posting_place">Posting Place</string>
     <string name="standard_view">Standard Table View</string>
-    <string name="matrix_view">Compliance Matrix (x/y)</string>
+    <string name="matrix_view">Completion Matrix (x/y)</string>
     <string name="search_hint">Search name, designation, PNO, posting...</string>
     <string name="import_csv">Import CSV</string>
     <string name="cloud_sync">Drive / Sheet Sync</string>

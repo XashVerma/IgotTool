@@ -3,11 +3,11 @@ package com.example.util
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.example.model.LearnerStat
 import com.example.model.MatrixOfficerRow
 import com.example.model.TrainingRecord
 import java.io.*
@@ -21,8 +21,7 @@ object ExcelExporter {
     private const val MIME_CSV = "text/csv"
 
     /**
-     * Exports Standard Table records directly to a genuine OpenXML (.xlsx) file
-     * and prompts the user to open it in Microsoft Excel or Google Sheets.
+     * Exports Standard Table records directly to a genuine OpenXML (.xlsx) file.
      */
     fun exportStandardTableToXlsx(
         context: Context,
@@ -39,31 +38,54 @@ object ExcelExporter {
             }
             return exportFileAndPrompt(context, finalFileName, tempFile, MIME_XLSX)
         } catch (e: Exception) {
-            // Fallback to CSV if zip stream encounters an error
             return exportStandardTableToCsv(context, "${finalFileName.substringBeforeLast('.')}.csv", records, selectedColumns)
         }
     }
 
     /**
-     * Exports Matrix Table directly to a genuine OpenXML (.xlsx) file
-     * and prompts the user to open it in Microsoft Excel or Google Sheets.
+     * Exports Completion Matrix directly to a genuine OpenXML (.xlsx) file.
      */
     fun exportMatrixToXlsx(
         context: Context,
-        fileName: String = "IgotTool_Compliance_Matrix.xlsx",
+        fileName: String = "IgotTool_Completion_Matrix.xlsx",
         rows: List<MatrixOfficerRow>,
-        courses: List<String>
+        courses: List<String>,
+        selectedBaseCols: Set<String> = emptySet()
     ): String {
         val finalFileName = if (fileName.endsWith(".xlsx", ignoreCase = true)) fileName else "${fileName.substringBeforeLast('.')}.xlsx"
         val tempFile = File(context.cacheDir, finalFileName)
 
         try {
             FileOutputStream(tempFile).use { fos ->
-                writeMatrixXlsx(fos, rows, courses)
+                writeMatrixXlsx(fos, rows, courses, selectedBaseCols)
             }
             return exportFileAndPrompt(context, finalFileName, tempFile, MIME_XLSX)
         } catch (e: Exception) {
             return exportMatrixToCsv(context, "${finalFileName.substringBeforeLast('.')}.csv", rows, courses)
+        }
+    }
+
+    /**
+     * Exports Top Active Officers to a genuine OpenXML (.xlsx) file.
+     */
+    fun exportTopLearnersToXlsx(
+        context: Context,
+        fileName: String = "IgotTool_Top_Active_Officers.xlsx",
+        learners: List<LearnerStat>,
+        limit: Int = 50
+    ): String {
+        val finalFileName = if (fileName.endsWith(".xlsx", ignoreCase = true)) fileName else "${fileName.substringBeforeLast('.')}.xlsx"
+        val tempFile = File(context.cacheDir, finalFileName)
+
+        val targetList = if (limit > 0) learners.take(limit) else learners
+
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                writeTopLearnersXlsx(fos, targetList)
+            }
+            return exportFileAndPrompt(context, finalFileName, tempFile, MIME_XLSX)
+        } catch (e: Exception) {
+            return "Export failed: ${e.localizedMessage ?: "Unknown error"}"
         }
     }
 
@@ -81,7 +103,6 @@ object ExcelExporter {
 
         try {
             tempFile.bufferedWriter(StandardCharsets.UTF_8, 32768).use { writer ->
-                // Write UTF-8 BOM so Excel opens Hindi and special characters cleanly
                 writer.write("\uFEFF")
                 writeStandardRecordsCsv(writer, records, selectedColumns)
             }
@@ -92,11 +113,11 @@ object ExcelExporter {
     }
 
     /**
-     * Exports Matrix Table to universally compatible UTF-8 BOM CSV.
+     * Exports Completion Matrix to universally compatible UTF-8 BOM CSV.
      */
     fun exportMatrixToCsv(
         context: Context,
-        fileName: String = "IgotTool_Compliance_Matrix.csv",
+        fileName: String = "IgotTool_Completion_Matrix.csv",
         rows: List<MatrixOfficerRow>,
         courses: List<String>
     ): String {
@@ -114,9 +135,6 @@ object ExcelExporter {
         }
     }
 
-    /**
-     * Saves file to public Downloads folder and launches ACTION_VIEW intent.
-     */
     private fun exportFileAndPrompt(
         context: Context,
         fileName: String,
@@ -124,7 +142,7 @@ object ExcelExporter {
         mimeType: String
     ): String {
         var savedPublicly = false
-        var savedPath = "Downloads/$fileName"
+        val savedPath = "Downloads/$fileName"
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -205,17 +223,20 @@ object ExcelExporter {
         ZipOutputStream(BufferedOutputStream(outStream, 65536)).use { zip ->
             writeStaticXlsxParts(zip)
 
-            // xl/worksheets/sheet1.xml
             zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
             val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
             writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
             writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n")
             writer.write("  <sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>\n")
             writer.write("  <sheetFormatPr defaultRowHeight=\"18\"/>\n")
+            writer.write("  <cols>\n")
+            writer.write("    <col min=\"1\" max=\"1\" width=\"6\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"2\" max=\"${headers.size.coerceAtLeast(2)}\" width=\"22\" customWidth=\"1\"/>\n")
+            writer.write("  </cols>\n")
             writer.write("  <sheetData>\n")
 
-            // Header row
-            writer.write("    <row r=\"1\">\n")
+            // Header row with dark bold black font (style 1)
+            writer.write("    <row r=\"1\" ht=\"24\" customHeight=\"1\">\n")
             for (cIdx in 0 until headers.size) {
                 val colRef = getColumnLetter(cIdx) + "1"
                 writer.write("      <c r=\"$colRef\" t=\"inlineStr\" s=\"1\"><is><t>")
@@ -277,17 +298,24 @@ object ExcelExporter {
     private fun writeMatrixXlsx(
         outStream: OutputStream,
         rows: List<MatrixOfficerRow>,
-        courses: List<String>
+        courses: List<String>,
+        selectedBaseCols: Set<String> = emptySet()
     ) {
+        val baseCols = if (selectedBaseCols.isEmpty()) {
+            setOf("name", "desig", "pno", "posting", "email", "phone", "score", "ratio")
+        } else selectedBaseCols
+
         val headers = mutableListOf<String>()
         headers.add("#")
-        headers.add("Officer Name")
-        headers.add("Designation")
-        headers.add("PNO")
-        headers.add("Posting")
+        if (baseCols.contains("name")) headers.add("Officer Name")
+        if (baseCols.contains("desig")) headers.add("Designation")
+        if (baseCols.contains("pno")) headers.add("PNO")
+        if (baseCols.contains("posting")) headers.add("Place of Posting")
+        if (baseCols.contains("email")) headers.add("Email ID")
+        if (baseCols.contains("phone")) headers.add("Mobile No.")
         headers.addAll(courses)
-        headers.add("Score (Completed / Total)")
-        headers.add("Compliance Ratio")
+        if (baseCols.contains("score")) headers.add("Score (Completed / Total)")
+        if (baseCols.contains("ratio")) headers.add("Completion Ratio")
 
         ZipOutputStream(BufferedOutputStream(outStream, 65536)).use { zip ->
             writeStaticXlsxParts(zip)
@@ -298,10 +326,14 @@ object ExcelExporter {
             writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n")
             writer.write("  <sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>\n")
             writer.write("  <sheetFormatPr defaultRowHeight=\"18\"/>\n")
+            writer.write("  <cols>\n")
+            writer.write("    <col min=\"1\" max=\"1\" width=\"6\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"2\" max=\"${headers.size.coerceAtLeast(2)}\" width=\"22\" customWidth=\"1\"/>\n")
+            writer.write("  </cols>\n")
             writer.write("  <sheetData>\n")
 
-            // Header row
-            writer.write("    <row r=\"1\">\n")
+            // Header row with dark bold black font (style 1)
+            writer.write("    <row r=\"1\" ht=\"24\" customHeight=\"1\">\n")
             for (cIdx in 0 until headers.size) {
                 val colRef = getColumnLetter(cIdx) + "1"
                 writer.write("      <c r=\"$colRef\" t=\"inlineStr\" s=\"1\"><is><t>")
@@ -326,10 +358,12 @@ object ExcelExporter {
                 }
 
                 writeCell((rowNum - 1).toString())
-                writeCell(row.name)
-                writeCell(row.designation)
-                writeCell(row.pno)
-                writeCell(row.posting)
+                if (baseCols.contains("name")) writeCell(row.name)
+                if (baseCols.contains("desig")) writeCell(row.designation)
+                if (baseCols.contains("pno")) writeCell(row.pno)
+                if (baseCols.contains("posting")) writeCell(row.posting)
+                if (baseCols.contains("email")) writeCell(row.email)
+                if (baseCols.contains("phone")) writeCell(row.phone)
 
                 courses.forEach { c ->
                     val st = row.courseMap[c]
@@ -346,9 +380,62 @@ object ExcelExporter {
                     }
                 }
 
-                writeCell("${row.completedCount}/${row.totalCourses}", 5)
-                writeCell("${(row.scoreRatio * 100).toInt()}%", 5)
+                if (baseCols.contains("score")) writeCell("${row.completedCount}/${row.totalCourses}", 5)
+                if (baseCols.contains("ratio")) writeCell("${(row.scoreRatio * 100).toInt()}%", 5)
 
+                writer.write("    </row>\n")
+                rowNum++
+            }
+
+            writer.write("  </sheetData>\n")
+            writer.write("</worksheet>")
+            writer.flush()
+            zip.closeEntry()
+        }
+    }
+
+    private fun writeTopLearnersXlsx(
+        outStream: OutputStream,
+        learners: List<LearnerStat>
+    ) {
+        val headers = listOf("Rank", "Officer Name", "Designation", "Total Completed Courses")
+
+        ZipOutputStream(BufferedOutputStream(outStream, 65536)).use { zip ->
+            writeStaticXlsxParts(zip)
+
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
+            writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
+            writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n")
+            writer.write("  <sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>\n")
+            writer.write("  <sheetFormatPr defaultRowHeight=\"18\"/>\n")
+            writer.write("  <cols>\n")
+            writer.write("    <col min=\"1\" max=\"1\" width=\"10\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"2\" max=\"2\" width=\"32\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"3\" max=\"3\" width=\"28\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"4\" max=\"4\" width=\"26\" customWidth=\"1\"/>\n")
+            writer.write("  </cols>\n")
+            writer.write("  <sheetData>\n")
+
+            // Header row with dark bold black font (style 1)
+            writer.write("    <row r=\"1\" ht=\"24\" customHeight=\"1\">\n")
+            for (cIdx in 0 until headers.size) {
+                val colRef = getColumnLetter(cIdx) + "1"
+                writer.write("      <c r=\"$colRef\" t=\"inlineStr\" s=\"1\"><is><t>")
+                writer.write(escapeXml(headers[cIdx]))
+                writer.write("</t></is></c>\n")
+            }
+            writer.write("    </row>\n")
+
+            // Data rows
+            var rowNum = 2
+            for (learner in learners) {
+                val rank = rowNum - 1
+                writer.write("    <row r=\"$rowNum\">\n")
+                writer.write("      <c r=\"A$rowNum\" t=\"inlineStr\"><is><t>#$rank</t></is></c>\n")
+                writer.write("      <c r=\"B$rowNum\" t=\"inlineStr\"><is><t>${escapeXml(learner.name)}</t></is></c>\n")
+                writer.write("      <c r=\"C$rowNum\" t=\"inlineStr\"><is><t>${escapeXml(learner.designation)}</t></is></c>\n")
+                writer.write("      <c r=\"D$rowNum\" t=\"inlineStr\" s=\"2\"><is><t>${learner.completedCount} Courses Completed</t></is></c>\n")
                 writer.write("    </row>\n")
                 rowNum++
             }
@@ -401,25 +488,26 @@ object ExcelExporter {
         zip.closeEntry()
 
         // xl/styles.xml
+        // NOTE: Font 1 is bold black (#000000) so header text is guaranteed visible on all viewers!
         zip.putNextEntry(ZipEntry("xl/styles.xml"))
         zip.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="6">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FF059669"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FF0284C7"/><name val="Calibri"/></font>
     <font><sz val="11"/><color rgb="FFD97706"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FF4F46E5"/><name val="Calibri"/></font>
   </fonts>
   <fills count="7">
-    <fill><patternFill fillType="none"/></fill>
-    <fill><patternFill fillType="gray125"/></fill>
-    <fill><patternFill fillType="solid"><fgColor rgb="FF082F49"/></patternFill></fill>
-    <fill><patternFill fillType="solid"><fgColor rgb="FFECFDF5"/></patternFill></fill>
-    <fill><patternFill fillType="solid"><fgColor rgb="FFF0F9FF"/></patternFill></fill>
-    <fill><patternFill fillType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill>
-    <fill><patternFill fillType="solid"><fgColor rgb="FFEEF2FF"/></patternFill></fill>
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF0F9FF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -435,12 +523,16 @@ object ExcelExporter {
   </cellStyleXfs>
   <cellXfs count="6">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
-    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
-    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
-    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
   </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+  <dxfs count="0"/>
 </styleSheet>""".toByteArray(StandardCharsets.UTF_8))
         zip.closeEntry()
     }
@@ -512,9 +604,11 @@ object ExcelExporter {
         headers.add("Designation")
         headers.add("PNO")
         headers.add("Posting")
+        headers.add("Email ID")
+        headers.add("Mobile No.")
         headers.addAll(courses)
         headers.add("Score (Completed / Total)")
-        headers.add("Compliance Ratio")
+        headers.add("Completion Ratio")
 
         writer.write(headers.joinToString(",") { escapeCsv(it) })
         writer.write("\r\n")
@@ -526,6 +620,8 @@ object ExcelExporter {
             cells.add(row.designation)
             cells.add(row.pno)
             cells.add(row.posting)
+            cells.add(row.email)
+            cells.add(row.phone)
 
             courses.forEach { c ->
                 val st = row.courseMap[c]

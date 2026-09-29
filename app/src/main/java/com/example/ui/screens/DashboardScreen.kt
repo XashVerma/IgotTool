@@ -35,6 +35,7 @@ import com.example.util.ExcelExporter
 import com.example.viewmodel.GovLearningViewModel
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     viewModel: GovLearningViewModel,
@@ -63,6 +64,7 @@ fun DashboardScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             AnimatedVisibility(
@@ -263,18 +265,27 @@ fun DashboardScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Export Matrix to Excel (.xlsx)") },
+                                            text = { Text("Export Completion Matrix (.xlsx)") },
                                             onClick = {
                                                 showMenu = false
-                                                val msg = viewModel.exportMatrixToXlsx(context)
-                                                viewModel.setStatusMessage(msg)
+                                                viewModel.openMatrixExportDialog(true)
                                             },
                                             leadingIcon = {
                                                 Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFF4F46E5))
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Custom Columns Export (Excel)") },
+                                            text = { Text("Export Top Active Officers (.xlsx)") },
+                                            onClick = {
+                                                showMenu = false
+                                                viewModel.openTopOfficersExportDialog(true)
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = Color(0xFFD97706))
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Custom Columns Export (Standard Table)") },
                                             onClick = {
                                                 showMenu = false
                                                 viewModel.openExportDialog(true)
@@ -537,7 +548,11 @@ fun DashboardScreen(
                             ) {
                                 Icon(Icons.Default.EventAvailable, contentDescription = null, tint = StatusCompleted, modifier = Modifier.size(13.dp))
                                 Text(
-                                    text = "Data Date: ${state.dataTimestamp.ifEmpty { "Active Local Cache" }}",
+                                    text = if (state.originalReportDate.isNotEmpty()) {
+                                        "Original Drive Data Date: ${state.originalReportDate}"
+                                    } else {
+                                        "Data Date: ${state.dataTimestamp.ifEmpty { "Active Local Cache" }}"
+                                    },
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = StatusCompleted
@@ -623,6 +638,9 @@ fun DashboardScreen(
                         },
                         onLearnerClick = { userKey ->
                             viewModel.openOfficerModal(userKey)
+                        },
+                        onExportTopLearners = {
+                            viewModel.openTopOfficersExportDialog(true)
                         }
                     )
                 }
@@ -690,7 +708,7 @@ fun DashboardScreen(
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Default.GridOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Competition Matrix", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Completion Matrix", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     )
@@ -745,6 +763,7 @@ fun DashboardScreen(
                         pageSize = state.matrixPageSize,
                         onPageChange = { viewModel.setMatrixPage(it) },
                         onToggleScrollMode = { viewModel.toggleInfiniteScroll() },
+                        onOpenExportMatrix = { viewModel.openMatrixExportDialog(true) },
                         onDownloadXls = {
                             val msg = viewModel.exportMatrixToXlsx(context)
                             viewModel.setStatusMessage(msg)
@@ -790,6 +809,38 @@ fun DashboardScreen(
                     viewModel.setStatusMessage(msg)
                 },
                 onDismiss = { viewModel.openExportDialog(false) }
+            )
+        }
+
+        // EXPORT COMPLETION MATRIX DIALOG (WITH MASTER DATA COLUMNS & PRE-SELECTED COURSES)
+        if (state.isMatrixExportDialogOpen) {
+            val coursesInMatrix = if (state.selectedCourses.isNotEmpty()) state.selectedCourses.toList() else state.allCourseNames.map { it.first }
+            ExportMatrixFilterDialog(
+                matrixRows = state.matrixRows,
+                availableCourses = coursesInMatrix,
+                onExport = { selectedBaseCols, selectedCourses ->
+                    viewModel.openMatrixExportDialog(false)
+                    val msg = viewModel.exportMatrixToXlsx(
+                        context = context,
+                        selectedCourses = selectedCourses,
+                        selectedBaseCols = selectedBaseCols
+                    )
+                    viewModel.setStatusMessage(msg)
+                },
+                onDismiss = { viewModel.openMatrixExportDialog(false) }
+            )
+        }
+
+        // EXPORT TOP ACTIVE OFFICERS DIALOG (CUSTOM COUNT SELECTION)
+        if (state.isTopOfficersExportDialogOpen) {
+            ExportTopOfficersDialog(
+                topLearners = state.topLearners,
+                onExport = { count ->
+                    viewModel.openTopOfficersExportDialog(false)
+                    val msg = viewModel.exportTopLearnersToXlsx(context, limit = count)
+                    viewModel.setStatusMessage(msg)
+                },
+                onDismiss = { viewModel.openTopOfficersExportDialog(false) }
             )
         }
 
@@ -840,10 +891,15 @@ fun DashboardScreen(
         // CLOUD SYNC DIALOG
         if (state.isCloudSyncOpen) {
             val (savedP, savedM) = viewModel.getStoredCloudUrls()
+            val savedFolder = viewModel.getStoredFolderUrl()
             CloudSyncDialog(
                 initialProgressUrl = savedP,
                 initialMasterUrl = savedM,
+                initialFolderUrl = savedFolder,
+                originalReportDate = state.originalReportDate,
+                dataTimestamp = state.dataTimestamp,
                 onSync = { pUrl, mUrl -> viewModel.syncFromCloud(pUrl, mUrl) },
+                onSyncFolder = { fUrl -> viewModel.syncFromDriveFolder(fUrl) },
                 onDismiss = { viewModel.openCloudSyncDialog(false) }
             )
         }

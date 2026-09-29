@@ -17,15 +17,26 @@ object DataPersistenceManager {
     private const val PREFS_NAME = "igot_tool_prefs"
     private const val KEY_PROGRESS_URL = "key_progress_url"
     private const val KEY_MASTER_URL = "key_master_url"
+    private const val KEY_FOLDER_URL = "key_folder_url"
     private const val KEY_LAST_TIMESTAMP = "key_last_timestamp"
+    private const val KEY_ORIGINAL_REPORT_DATE = "key_original_report_date"
     private const val CACHE_FILE_NAME = "igot_cached_dataset.json"
 
     // Default to user's provided Google Drive links so they are instantly accessible
     const val DEFAULT_PROGRESS_URL = "https://drive.google.com/file/d/1v-IEOejWfUB7NLj6FmtCyCF4GwDW6WnP/view?usp=drivesdk"
     const val DEFAULT_MASTER_URL = "https://drive.google.com/file/d/1ng8AGw5MK6tJPa-JrDhr6HmkPNnzJ2WE/view?usp=sharing"
+    const val DEFAULT_FOLDER_URL = ""
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun saveFolderUrl(context: Context, folderUrl: String) {
+        getPrefs(context).edit().putString(KEY_FOLDER_URL, folderUrl).apply()
+    }
+
+    fun getFolderUrl(context: Context): String {
+        return getPrefs(context).getString(KEY_FOLDER_URL, "") ?: ""
     }
 
     fun saveUrls(context: Context, progressUrl: String, masterUrl: String) {
@@ -52,6 +63,16 @@ object DataPersistenceManager {
 
     fun setLastTimestamp(context: Context, timestamp: String) {
         getPrefs(context).edit().putString(KEY_LAST_TIMESTAMP, timestamp).apply()
+    }
+
+    fun saveOriginalReportDate(context: Context, date: String) {
+        if (date.isNotEmpty()) {
+            getPrefs(context).edit().putString(KEY_ORIGINAL_REPORT_DATE, date).apply()
+        }
+    }
+
+    fun getOriginalReportDate(context: Context): String {
+        return getPrefs(context).getString(KEY_ORIGINAL_REPORT_DATE, "") ?: ""
     }
 
     fun generateCurrentTimestamp(): String {

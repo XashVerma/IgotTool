@@ -53,21 +53,31 @@ class MainActivity : ComponentActivity() {
         if (uris.isEmpty()) return
 
         lifecycleScope.launch(Dispatchers.IO) {
-            val streamList = ArrayList<Pair<String, InputStream>>(uris.size)
-            for (uri in uris) {
-                try {
-                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    if (bytes != null && bytes.isNotEmpty()) {
+            try {
+                val streamList = ArrayList<Pair<String, InputStream>>(uris.size)
+                for (uri in uris) {
+                    try {
                         val fileName = queryFileName(uri)
-                        streamList.add(Pair(fileName, ByteArrayInputStream(bytes)))
+                        // Stream to a temp cache file to prevent OutOfMemoryError on large CSVs
+                        val tempFile = java.io.File(cacheDir, "import_${System.currentTimeMillis()}_$fileName")
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            tempFile.outputStream().use { output ->
+                                input.copyTo(output, 65536)
+                            }
+                        }
+                        if (tempFile.exists() && tempFile.length() > 0) {
+                            streamList.add(Pair(fileName, java.io.FileInputStream(tempFile)))
+                        }
+                    } catch (t: Throwable) {
+                        // Prevent crash on problematic URI
                     }
-                } catch (e: Exception) {
-                    // Ignore individual read error
                 }
-            }
 
-            if (streamList.isNotEmpty()) {
-                viewModel.ingestStreams(streamList)
+                if (streamList.isNotEmpty()) {
+                    viewModel.ingestStreams(streamList)
+                }
+            } catch (t: Throwable) {
+                // Safeguard against any unexpected crash
             }
         }
     }

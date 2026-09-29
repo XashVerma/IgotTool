@@ -1,9 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -12,9 +15,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -25,8 +31,10 @@ import com.example.model.MatrixOfficerRow
 import com.example.model.SortColumn
 import com.example.model.SortOrder
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MatrixTableView(
     matrixRows: List<MatrixOfficerRow>,
@@ -46,6 +54,7 @@ fun MatrixTableView(
     onPageChange: (Int) -> Unit = {},
     onToggleScrollMode: () -> Unit = {},
     onDownloadXls: () -> Unit = {},
+    onOpenExportMatrix: () -> Unit = {},
     onScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -58,6 +67,9 @@ fun MatrixTableView(
     } else {
         matrixRows.drop(startIndex).take(pageSize)
     }
+
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -74,13 +86,13 @@ fun MatrixTableView(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Compliance Matrix (x/y)",
+                        text = "Completion Matrix (x/y)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Linear officer training compliance matrix",
+                        text = "Officer-wise training completion tracking matrix",
                         fontSize = 10.sp,
                         color = Slate500
                     )
@@ -104,6 +116,19 @@ fun MatrixTableView(
                         Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(".xlsx", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Column & Course Selection Export Button
+                    IconButton(
+                        onClick = onOpenExportMatrix,
+                        modifier = Modifier.size(34.dp).testTag("btn_quick_export_matrix_cols")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Select Columns & Export",
+                            tint = Color(0xFF4F46E5),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
                     Surface(
@@ -131,8 +156,21 @@ fun MatrixTableView(
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text("Filter matrix by officer, PNO, posting...", fontSize = 12.sp) },
+                    onValueChange = {
+                        onSearchChange(it)
+                        coroutineScope.launch {
+                            bringIntoViewRequester.bringIntoView()
+                        }
+                    },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                    placeholder = {
+                        Text(
+                            "Filter by officer, PNO, posting...",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = Slate400, modifier = Modifier.size(16.dp))
                     },
@@ -145,6 +183,16 @@ fun MatrixTableView(
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
+                        .bringIntoViewRequester(bringIntoViewRequester)
+                        .onFocusEvent { focusState ->
+                            if (focusState.isFocused) {
+                                coroutineScope.launch {
+                                    kotlinx.coroutines.delay(200)
+                                    bringIntoViewRequester.bringIntoView()
+                                }
+                            }
+                        }
                         .testTag("matrix_search_input"),
                     shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -153,16 +201,19 @@ fun MatrixTableView(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
-                    singleLine = true
+                    singleLine = true,
+                    maxLines = 1
                 )
 
                 Surface(
                     color = if (isInfiniteScroll) GovSky100 else MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable(onClick = onToggleScrollMode)
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clickable(onClick = onToggleScrollMode)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {

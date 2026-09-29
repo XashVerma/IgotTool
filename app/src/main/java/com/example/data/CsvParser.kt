@@ -8,8 +8,8 @@ import java.io.*
 import java.util.zip.ZipInputStream
 
 sealed class IngestResult {
-    data class ProgressData(val records: List<TrainingRecord>) : IngestResult()
-    data class MasterData(val officers: List<MasterOfficer>) : IngestResult()
+    data class ProgressData(val records: List<TrainingRecord>, val reportDate: String = "") : IngestResult()
+    data class MasterData(val officers: List<MasterOfficer>, val reportDate: String = "") : IngestResult()
     data class Error(val message: String) : IngestResult()
 }
 
@@ -45,10 +45,11 @@ object CsvParser {
 
     fun parseInputStream(inputStream: InputStream): IngestResult {
         return try {
+            clearStringPool()
             val bis = if (inputStream is BufferedInputStream) inputStream else BufferedInputStream(inputStream, 65536)
             parseBufferedStream(bis)
-        } catch (e: Exception) {
-            IngestResult.Error("Error reading stream: ${e.localizedMessage ?: "Unknown error"}")
+        } catch (t: Throwable) {
+            IngestResult.Error("Error reading stream: ${t.localizedMessage ?: "Format or memory limit"}")
         }
     }
 
@@ -119,6 +120,9 @@ object CsvParser {
         val postIdx = findColIndex(headers, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
         val emailIdx = findColIndex(headers, listOf("Email", "email", "Mail", "Email_Address"))
 
+        val repDateIdx = findColIndex(headers, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
+        var extractedReportDate = ""
+
         return if (hasProgressField) {
             val courseIdx = findColIndex(headers, listOf("Content_Name", "Content Name", "Course_Name", "Course Name", "Course", "Content"))
             val pctIdx = findColIndex(headers, listOf("Content_Progress_Percentage", "Content Progress Percentage", "Progress", "Percentage", "Progress_Pct", "Progress_Percentage"))
@@ -139,6 +143,11 @@ object CsvParser {
                 val row = parseLine(rowStr, delimiter)
                 if (row.isEmpty()) continue
                 lineIndex++
+
+                if (extractedReportDate.isEmpty() && repDateIdx != -1) {
+                    val rd = getCell(row, repDateIdx)
+                    if (rd.isNotEmpty()) extractedReportDate = rd
+                }
 
                 val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
                 val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
@@ -205,7 +214,7 @@ object CsvParser {
                 }
             }
 
-            IngestResult.ProgressData(dedupMap.values.toList())
+            IngestResult.ProgressData(dedupMap.values.toList(), extractedReportDate)
         } else {
             val regDateIdx = findColIndex(headers, listOf("User_Registration_Date", "Registration_Date", "Created_On", "Registration Date"))
             val karmaIdx = findColIndex(headers, listOf("Karma_Points", "Points", "Karma", "Karma Points"))
@@ -220,6 +229,11 @@ object CsvParser {
                 val row = parseLine(rowStr, delimiter)
                 if (row.isEmpty()) continue
                 lineIndex++
+
+                if (extractedReportDate.isEmpty() && repDateIdx != -1) {
+                    val rd = getCell(row, repDateIdx)
+                    if (rd.isNotEmpty()) extractedReportDate = rd
+                }
 
                 val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
                 val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
@@ -244,18 +258,17 @@ object CsvParser {
                 )
             }
 
-            IngestResult.MasterData(officersList)
+            IngestResult.MasterData(officersList, extractedReportDate)
         }
     }
 
     /**
-     * Parses an OpenXML (.xlsx) stream into IngestResult.
+     * Parses an OpenXML (.xlsx) stream into IngestResult with direct streaming to prevent OOM.
      */
     private fun parseXlsxStream(inputStream: InputStream): IngestResult {
-        val sharedStrings = mutableListOf<String>()
-        val sheetRows = mutableListOf<List<String>>()
+        val sharedStrings = ArrayList<String>(8192)
 
-        // Two passes: 1. read shared strings, 2. read sheet1.xml
+        // Two passes: 1. read shared strings, 2. stream sheet rows directly into result
         val tempZipFile = File.createTempFile("xlsx_import_", ".zip")
         try {
             FileOutputStream(tempZipFile).use { fos ->
@@ -274,130 +287,182 @@ object CsvParser {
                 }
             }
 
-            // Extract sheet1.xml
+            var headers: List<String>? = null
+            var hasProgressField = false
+            var pnoIdx = -1
+            var phoneIdx = -1
+            var nameIdx = -1
+            var desigIdx = -1
+            var postIdx = -1
+            var emailIdx = -1
+            var repDateIdx = -1
+            var extractedReportDate = ""
+
+            // Progress specific indices
+            var courseIdx = -1
+            var pctIdx = -1
+            var statusIdx = -1
+            var completedOnIdx = -1
+            var enrolledOnIdx = -1
+            var batchIdx = -1
+            var certGenIdx = -1
+            var certIdIdx = -1
+
+            // Master specific indices
+            var regDateIdx = -1
+            var karmaIdx = -1
+
+            val progressDedupMap = LinkedHashMap<String, TrainingRecord>(4096)
+            val masterList = ArrayList<MasterOfficer>(2048)
+            var lineIndex = 0
+
+            // Stream sheet1.xml row by row without buffering all rows in memory
             ZipInputStream(FileInputStream(tempZipFile)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (entry.name.startsWith("xl/worksheets/sheet", ignoreCase = true) && entry.name.endsWith(".xml")) {
-                        readSheetRows(zis, sharedStrings, sheetRows)
+                        readSheetRows(zis, sharedStrings) { row ->
+                            if (headers == null) {
+                                headers = row.map { it.trim() }
+                                hasProgressField = headers!!.any {
+                                    it.equals("Content_Name", ignoreCase = true) ||
+                                    it.equals("Course_Name", ignoreCase = true) ||
+                                    it.equals("Content Name", ignoreCase = true) ||
+                                    it.equals("Course Name", ignoreCase = true) ||
+                                    it.equals("Content_Progress_Percentage", ignoreCase = true) ||
+                                    it.equals("Content Progress Percentage", ignoreCase = true) ||
+                                    it.equals("Progress", ignoreCase = true) ||
+                                    it.equals("Progress_Percentage", ignoreCase = true)
+                                }
+
+                                pnoIdx = findColIndex(headers!!, listOf("Employee Id", "Employee_Id", "empId", "PNO", "pno", "EmployeeId", "Pno", "User_PNO"))
+                                phoneIdx = findColIndex(headers!!, listOf("Phone_Number", "Phone", "Mobile", "mobile", "Contact", "Phone_No", "User_Phone"))
+                                nameIdx = findColIndex(headers!!, listOf("Full_Name", "Full Name", "Name", "User_Name", "Officer_Name", "Officer Name"))
+                                desigIdx = findColIndex(headers!!, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
+                                postIdx = findColIndex(headers!!, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
+                                emailIdx = findColIndex(headers!!, listOf("Email", "email", "Mail", "Email_Address"))
+                                repDateIdx = findColIndex(headers!!, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
+
+                                if (hasProgressField) {
+                                    courseIdx = findColIndex(headers!!, listOf("Content_Name", "Content Name", "Course_Name", "Course Name", "Course", "Content"))
+                                    pctIdx = findColIndex(headers!!, listOf("Content_Progress_Percentage", "Content Progress Percentage", "Progress", "Percentage", "Progress_Pct", "Progress_Percentage"))
+                                    statusIdx = findColIndex(headers!!, listOf("Status", "Course_Status", "Progress_Status"))
+                                    completedOnIdx = findColIndex(headers!!, listOf("Completed_On", "Completion_Date", "Completed_Date", "Completion Date"))
+                                    enrolledOnIdx = findColIndex(headers!!, listOf("Enrolled_On", "Course_Start_Date", "Start_Date", "Course Start Date"))
+                                    batchIdx = findColIndex(headers!!, listOf("Batch_Name", "Batch_Id", "Batch", "Batch Name"))
+                                    certGenIdx = findColIndex(headers!!, listOf("Certificate_Generated", "Certificate", "Certificate Generated"))
+                                    certIdIdx = findColIndex(headers!!, listOf("Certificate_ID", "Certificate_Id", "Certificate_Number", "Certificate Id"))
+                                } else {
+                                    regDateIdx = findColIndex(headers!!, listOf("User_Registration_Date", "Registration_Date", "Created_On", "Registration Date"))
+                                    karmaIdx = findColIndex(headers!!, listOf("Karma_Points", "Points", "Karma", "Karma Points"))
+                                }
+                            } else {
+                                lineIndex++
+                                if (extractedReportDate.isEmpty() && repDateIdx != -1) {
+                                    val rd = getCell(row, repDateIdx)
+                                    if (rd.isNotEmpty()) extractedReportDate = rd
+                                }
+
+                                val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
+                                val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
+                                val name = getCell(row, nameIdx)
+                                val key = generateUserKey(pno, phone, name, lineIndex)
+                                val desig = pool(cleanDesignation(getCell(row, desigIdx)))
+                                val post = pool(cleanPosting(getCell(row, postIdx)))
+
+                                if (hasProgressField) {
+                                    val course = pool(getCell(row, courseIdx).ifEmpty { "General Training" })
+                                    val rawPct = getCell(row, pctIdx).replace("%", "").trim()
+                                    val pctFloat = rawPct.toFloatOrNull() ?: 0f
+                                    val rawStatus = getCell(row, statusIdx)
+                                    val status = pool(
+                                        if (rawStatus.isNotEmpty()) {
+                                            when (rawStatus.lowercase().trim()) {
+                                                "completed" -> "Completed"
+                                                "in-progress", "in progress" -> "In-Progress"
+                                                "not-started", "not started" -> "Not Started"
+                                                else -> rawStatus
+                                            }
+                                        } else if (pctFloat >= 100f) "Completed" else if (pctFloat > 0f) "In-Progress" else "Not Started"
+                                    )
+                                    val completedOn = pool(getCell(row, completedOnIdx).ifEmpty { "—" })
+                                    val enrolledOn = pool(getCell(row, enrolledOnIdx).ifEmpty { "—" })
+                                    val batchName = pool(getCell(row, batchIdx).ifEmpty { "Main" })
+                                    val certGen = pool(getCell(row, certGenIdx).ifEmpty { if (status.equals("completed", true)) "Yes" else "No" })
+                                    val certId = pool(getCell(row, certIdIdx).ifEmpty { "—" })
+
+                                    val compositeKey = "$key:::${course.lowercase().trim()}"
+                                    val existing = progressDedupMap[compositeKey]
+
+                                    if (existing == null) {
+                                        progressDedupMap[compositeKey] = TrainingRecord(
+                                            id = "PR_$lineIndex",
+                                            userKey = key,
+                                            fullName = pool(name.ifEmpty { "Officer $lineIndex" }),
+                                            designation = desig,
+                                            posting = post,
+                                            pno = pno,
+                                            phone = phone,
+                                            email = pool(getCell(row, emailIdx)),
+                                            courseName = course,
+                                            progressPct = pctFloat,
+                                            status = status,
+                                            completedOn = completedOn,
+                                            enrolledOn = enrolledOn,
+                                            batchName = batchName,
+                                            certificateGenerated = certGen,
+                                            certificateId = certId
+                                        )
+                                    } else {
+                                        val isComp = status.equals("completed", true) || pctFloat >= 100f ||
+                                                existing.status.equals("completed", true) || existing.progressPct >= 100f
+                                        val bestPct = maxOf(pctFloat, existing.progressPct)
+                                        val finalStatus = if (isComp) "Completed" else if (bestPct > 0f) "In-Progress" else "Not Started"
+                                        val finalCompletedOn = if (existing.completedOn != "—") existing.completedOn else completedOn
+
+                                        progressDedupMap[compositeKey] = existing.copy(
+                                            progressPct = if (isComp) 100f else bestPct,
+                                            status = pool(finalStatus),
+                                            completedOn = pool(finalCompletedOn),
+                                            certificateGenerated = if (isComp && (existing.certificateGenerated.equals("yes", true) || certGen.equals("yes", true))) "Yes" else existing.certificateGenerated,
+                                            certificateId = if (existing.certificateId != "—") existing.certificateId else certId
+                                        )
+                                    }
+                                } else {
+                                    masterList.add(
+                                        MasterOfficer(
+                                            id = "M_$lineIndex",
+                                            canonicalKey = key,
+                                            name = pool(name.ifEmpty { "Officer $lineIndex" }),
+                                            designation = desig,
+                                            posting = post,
+                                            pno = pno,
+                                            phone = phone,
+                                            email = pool(getCell(row, emailIdx)),
+                                            registrationDate = pool(getCell(row, regDateIdx).ifEmpty { "—" }),
+                                            karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" })
+                                        )
+                                    )
+                                }
+                            }
+                        }
                         break
                     }
                     entry = zis.nextEntry
                 }
             }
+
+            if (headers == null) {
+                return IngestResult.Error("Excel file has no rows or invalid format")
+            }
+
+            return if (hasProgressField) {
+                IngestResult.ProgressData(progressDedupMap.values.toList(), extractedReportDate)
+            } else {
+                IngestResult.MasterData(masterList, extractedReportDate)
+            }
         } finally {
             tempZipFile.delete()
-        }
-
-        if (sheetRows.isEmpty()) {
-            return IngestResult.Error("Excel file has no rows")
-        }
-
-        val headers = sheetRows.first().map { it.trim() }
-        val hasProgressField = headers.any {
-            it.equals("Content_Name", ignoreCase = true) ||
-            it.equals("Course_Name", ignoreCase = true) ||
-            it.equals("Content Name", ignoreCase = true) ||
-            it.equals("Course Name", ignoreCase = true) ||
-            it.equals("Content_Progress_Percentage", ignoreCase = true) ||
-            it.equals("Content Progress Percentage", ignoreCase = true) ||
-            it.equals("Progress", ignoreCase = true) ||
-            it.equals("Progress_Percentage", ignoreCase = true)
-        }
-
-        val pnoIdx = findColIndex(headers, listOf("Employee Id", "Employee_Id", "empId", "PNO", "pno", "EmployeeId", "Pno", "User_PNO"))
-        val phoneIdx = findColIndex(headers, listOf("Phone_Number", "Phone", "Mobile", "mobile", "Contact", "Phone_No", "User_Phone"))
-        val nameIdx = findColIndex(headers, listOf("Full_Name", "Full Name", "Name", "User_Name", "Officer_Name", "Officer Name"))
-        val desigIdx = findColIndex(headers, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
-        val postIdx = findColIndex(headers, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
-        val emailIdx = findColIndex(headers, listOf("Email", "email", "Mail", "Email_Address"))
-
-        return if (hasProgressField) {
-            val courseIdx = findColIndex(headers, listOf("Content_Name", "Content Name", "Course_Name", "Course Name", "Course", "Content"))
-            val pctIdx = findColIndex(headers, listOf("Content_Progress_Percentage", "Content Progress Percentage", "Progress", "Percentage", "Progress_Pct", "Progress_Percentage"))
-            val statusIdx = findColIndex(headers, listOf("Status", "Course_Status", "Progress_Status"))
-            val completedOnIdx = findColIndex(headers, listOf("Completed_On", "Completion_Date", "Completed_Date", "Completion Date"))
-            val enrolledOnIdx = findColIndex(headers, listOf("Enrolled_On", "Course_Start_Date", "Start_Date", "Course Start Date"))
-            val batchIdx = findColIndex(headers, listOf("Batch_Name", "Batch_Id", "Batch", "Batch Name"))
-            val certGenIdx = findColIndex(headers, listOf("Certificate_Generated", "Certificate", "Certificate Generated"))
-            val certIdIdx = findColIndex(headers, listOf("Certificate_ID", "Certificate_Id", "Certificate_Number", "Certificate Id"))
-
-            val dedupMap = LinkedHashMap<String, TrainingRecord>(4096)
-            for (lineIndex in 1 until sheetRows.size) {
-                val row = sheetRows[lineIndex]
-                val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
-                val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
-                val name = getCell(row, nameIdx)
-                val key = generateUserKey(pno, phone, name, lineIndex)
-                val desig = pool(cleanDesignation(getCell(row, desigIdx)))
-                val post = pool(cleanPosting(getCell(row, postIdx)))
-                val course = pool(getCell(row, courseIdx).ifEmpty { "General Training" })
-                val rawPct = getCell(row, pctIdx).replace("%", "").trim()
-                val pctFloat = rawPct.toFloatOrNull() ?: 0f
-                val rawStatus = getCell(row, statusIdx)
-                val status = pool(
-                    if (rawStatus.isNotEmpty()) rawStatus
-                    else if (pctFloat >= 100f) "Completed"
-                    else if (pctFloat > 0f) "In-Progress"
-                    else "Not Started"
-                )
-                val completedOn = pool(getCell(row, completedOnIdx).ifEmpty { "—" })
-                val enrolledOn = pool(getCell(row, enrolledOnIdx).ifEmpty { "—" })
-                val batchName = pool(getCell(row, batchIdx).ifEmpty { "Main" })
-                val certGen = pool(getCell(row, certGenIdx).ifEmpty { if (status.equals("completed", true)) "Yes" else "No" })
-                val certId = pool(getCell(row, certIdIdx).ifEmpty { "—" })
-
-                val compositeKey = "$key:::${course.lowercase().trim()}"
-                dedupMap[compositeKey] = TrainingRecord(
-                    id = "PR_$lineIndex",
-                    userKey = key,
-                    fullName = pool(name.ifEmpty { "Officer $lineIndex" }),
-                    designation = desig,
-                    posting = post,
-                    pno = pno,
-                    phone = phone,
-                    email = pool(getCell(row, emailIdx)),
-                    courseName = course,
-                    progressPct = pctFloat,
-                    status = status,
-                    completedOn = completedOn,
-                    enrolledOn = enrolledOn,
-                    batchName = batchName,
-                    certificateGenerated = certGen,
-                    certificateId = certId
-                )
-            }
-            IngestResult.ProgressData(dedupMap.values.toList())
-        } else {
-            val regDateIdx = findColIndex(headers, listOf("User_Registration_Date", "Registration_Date", "Created_On", "Registration Date"))
-            val karmaIdx = findColIndex(headers, listOf("Karma_Points", "Points", "Karma", "Karma Points"))
-            val officersList = ArrayList<MasterOfficer>(sheetRows.size)
-
-            for (lineIndex in 1 until sheetRows.size) {
-                val row = sheetRows[lineIndex]
-                val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
-                val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
-                val name = getCell(row, nameIdx)
-                val key = generateUserKey(pno, phone, name, lineIndex)
-                val desig = pool(cleanDesignation(getCell(row, desigIdx)))
-                val post = pool(cleanPosting(getCell(row, postIdx)))
-
-                officersList.add(
-                    MasterOfficer(
-                        id = "M_$lineIndex",
-                        canonicalKey = key,
-                        name = pool(name.ifEmpty { "Officer $lineIndex" }),
-                        designation = desig,
-                        posting = post,
-                        pno = pno,
-                        phone = phone,
-                        email = pool(getCell(row, emailIdx)),
-                        registrationDate = pool(getCell(row, regDateIdx).ifEmpty { "—" }),
-                        karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" })
-                    )
-                )
-            }
-            IngestResult.MasterData(officersList)
         }
     }
 
@@ -424,7 +489,7 @@ object CsvParser {
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "t") {
                         inText = false
-                        list.add(sb.toString())
+                        list.add(pool(sb.toString().trim()))
                     }
                 }
             }
@@ -432,16 +497,16 @@ object CsvParser {
         }
     }
 
-    private fun readSheetRows(
+    private inline fun readSheetRows(
         stream: InputStream,
         sharedStrings: List<String>,
-        rows: MutableList<List<String>>
+        onRow: (List<String>) -> Unit
     ) {
         val parser = Xml.newPullParser()
         parser.setInput(stream, "UTF-8")
         var eventType = parser.eventType
 
-        var currentRow = mutableListOf<String>()
+        var currentRow = ArrayList<String>(16)
         var cellType = ""
         var inValue = false
         var inText = false
@@ -452,7 +517,7 @@ object CsvParser {
                 XmlPullParser.START_TAG -> {
                     when (parser.name) {
                         "row" -> {
-                            currentRow = mutableListOf()
+                            currentRow = ArrayList(16)
                         }
                         "c" -> {
                             cellType = parser.getAttributeValue(null, "t") ?: ""
@@ -485,7 +550,7 @@ object CsvParser {
                         }
                         "row" -> {
                             if (currentRow.isNotEmpty() && currentRow.any { it.isNotBlank() }) {
-                                rows.add(currentRow)
+                                onRow(currentRow)
                             }
                         }
                     }

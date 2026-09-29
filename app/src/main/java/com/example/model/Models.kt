@@ -67,6 +67,8 @@ data class MatrixOfficerRow(
     val designation: String,
     val pno: String,
     val posting: String,
+    val email: String = "",
+    val phone: String = "",
     val courseMap: Map<String, CourseProgressState>,
     val completedCount: Int,
     val totalCourses: Int,

@@ -1,8 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -23,8 +27,10 @@ import com.example.model.SortColumn
 import com.example.model.SortOrder
 import com.example.model.TrainingRecord
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StandardTableView(
     records: List<TrainingRecord>,
@@ -57,6 +63,9 @@ fun StandardTableView(
         records.drop(startIndex).take(pageSize)
     }
 
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -72,8 +81,21 @@ fun StandardTableView(
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text("Search name, PNO, designation...", fontSize = 12.sp) },
+                    onValueChange = {
+                        onSearchChange(it)
+                        coroutineScope.launch {
+                            bringIntoViewRequester.bringIntoView()
+                        }
+                    },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                    placeholder = {
+                        Text(
+                            "Search name, PNO, rank...",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = Slate400, modifier = Modifier.size(16.dp))
                     },
@@ -86,6 +108,16 @@ fun StandardTableView(
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
+                        .bringIntoViewRequester(bringIntoViewRequester)
+                        .onFocusEvent { focusState ->
+                            if (focusState.isFocused) {
+                                coroutineScope.launch {
+                                    kotlinx.coroutines.delay(200)
+                                    bringIntoViewRequester.bringIntoView()
+                                }
+                            }
+                        }
                         .testTag("standard_table_search_input"),
                     shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -94,7 +126,8 @@ fun StandardTableView(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
-                    singleLine = true
+                    singleLine = true,
+                    maxLines = 1
                 )
 
                 // Direct Excel .xlsx Download Button
@@ -105,8 +138,8 @@ fun StandardTableView(
                         containerColor = StatusCompletedBg,
                         contentColor = StatusCompleted
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp).testTag("btn_direct_download_xls")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(48.dp).testTag("btn_direct_download_xls")
                 ) {
                     Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))

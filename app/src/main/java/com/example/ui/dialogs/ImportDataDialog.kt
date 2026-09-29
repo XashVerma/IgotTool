@@ -74,16 +74,23 @@ fun ImportDataDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Card(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f)
-                .testTag("dialog_import_data"),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White)
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center
         ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .fillMaxHeight(0.88f)
+                    .testTag("dialog_import_data"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
                 Row(
@@ -307,7 +314,8 @@ fun ImportDataDialog(
                         OutlinedTextField(
                             value = pasteText,
                             onValueChange = { pasteText = it },
-                            placeholder = { Text("Paste CSV rows here with headers (e.g. Employee Id, Content_Name...)", fontSize = 11.sp) },
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            placeholder = { Text("Paste CSV rows here with headers (e.g. Employee Id, Content_Name...)", fontSize = 12.sp) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
@@ -344,6 +352,7 @@ fun ImportDataDialog(
             }
         }
     }
+}
 }
 
 @Composable

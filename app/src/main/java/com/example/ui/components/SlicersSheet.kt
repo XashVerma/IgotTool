@@ -59,6 +59,7 @@ fun SlicersBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.85f)
+                .imePadding()
                 .padding(horizontal = 16.dp)
         ) {
             // Header
@@ -175,12 +176,21 @@ fun SlicersBottomSheet(
                 OutlinedTextField(
                     value = courseSearch,
                     onValueChange = { courseSearch = it },
-                    placeholder = { Text("Search courses...", fontSize = 12.sp) },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                    placeholder = {
+                        Text(
+                            "Search courses...",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = Slate400, modifier = Modifier.size(18.dp))
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("search_courses_input"),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -189,7 +199,8 @@ fun SlicersBottomSheet(
                         focusedContainerColor = Slate50,
                         unfocusedContainerColor = Slate50
                     ),
-                    singleLine = true
+                    singleLine = true,
+                    maxLines = 1
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -287,12 +298,21 @@ fun SlicersBottomSheet(
                 OutlinedTextField(
                     value = postingSearch,
                     onValueChange = { postingSearch = it },
-                    placeholder = { Text("Search posting place...", fontSize = 12.sp) },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                    placeholder = {
+                        Text(
+                            "Search posting place...",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = Slate400, modifier = Modifier.size(18.dp))
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("search_postings_input"),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -301,7 +321,8 @@ fun SlicersBottomSheet(
                         focusedContainerColor = Slate50,
                         unfocusedContainerColor = Slate50
                     ),
-                    singleLine = true
+                    singleLine = true,
+                    maxLines = 1
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

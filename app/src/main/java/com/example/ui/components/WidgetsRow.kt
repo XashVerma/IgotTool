@@ -9,8 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,6 +32,7 @@ fun SummaryWidgetsRow(
     topLearners: List<LearnerStat>,
     onCourseClick: (String) -> Unit,
     onLearnerClick: (String) -> Unit,
+    onExportTopLearners: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -125,11 +125,42 @@ fun SummaryWidgetsRow(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Text(
-                        text = "${topLearners.size} Active (Scroll →)",
-                        fontSize = 10.sp,
-                        color = Slate400
-                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = Color(0xFFFEF3C7),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.clickable(onClick = onExportTopLearners).testTag("btn_export_top_learners")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileDownload,
+                                    contentDescription = "Export Top Officers",
+                                    tint = Color(0xFFB45309),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Export Top",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFB45309)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "${topLearners.size} Active (Scroll →)",
+                            fontSize = 10.sp,
+                            color = Slate400
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
