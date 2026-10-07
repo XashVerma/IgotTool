@@ -70,13 +70,18 @@ object ExcelExporter {
     }
 
     /**
-     * Exports Top Active Officers to a genuine OpenXML (.xlsx) file.
+     * Exports Top Active Officers to a genuine OpenXML (.xlsx) file with customizable ranking criteria and parameters.
      */
     fun exportTopLearnersToXlsx(
         context: Context,
         fileName: String = "IgotTool_Top_Active_Officers.xlsx",
         learners: List<LearnerStat>,
-        limit: Int = 50
+        limit: Int = 50,
+        criteriaLabel: String = "Quality & Exam Score",
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true
     ): String {
         val finalFileName = if (fileName.endsWith(".xlsx", ignoreCase = true)) fileName else "${fileName.substringBeforeLast('.')}.xlsx"
         val tempFile = File(context.cacheDir, finalFileName)
@@ -85,7 +90,14 @@ object ExcelExporter {
 
         try {
             FileOutputStream(tempFile).use { fos ->
-                writeTopLearnersXlsx(fos, targetList)
+                writeTopLearnersXlsx(
+                    fos,
+                    targetList,
+                    includePosting = includePosting,
+                    includeExams = includeExams,
+                    includePassRate = includePassRate,
+                    includeAvgScore = includeAvgScore
+                )
             }
             return exportFileAndPrompt(context, finalFileName, tempFile, MIME_XLSX)
         } catch (e: Exception) {
@@ -94,13 +106,18 @@ object ExcelExporter {
     }
 
     /**
-     * Exports Top Active Officers to a visual Infographic PDF document.
+     * Exports Top Active Officers to a visual Infographic PDF document with customizable parameters and ranking basis.
      */
     fun exportTopLearnersToPdf(
         context: Context,
         fileName: String = "IgotTool_Top_Active_Officers_Infographic.pdf",
         learners: List<LearnerStat>,
-        limit: Int = 50
+        limit: Int = 50,
+        criteriaLabel: String = "Quality & Exam Score",
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true
     ): String {
         val finalFileName = if (fileName.endsWith(".pdf", ignoreCase = true)) fileName else "${fileName.substringBeforeLast('.')}.pdf"
         val tempFile = File(context.cacheDir, finalFileName)
@@ -122,17 +139,17 @@ object ExcelExporter {
             }
             val subPaint = android.graphics.Paint().apply {
                 color = android.graphics.Color.rgb(186, 230, 253) // GovSky200
-                textSize = 9.5f
+                textSize = 9f
                 isAntiAlias = true
             }
             val textPaint = android.graphics.Paint().apply {
                 color = android.graphics.Color.rgb(30, 41, 59)
-                textSize = 9.5f
+                textSize = 8.5f
                 isAntiAlias = true
             }
             val boldPaint = android.graphics.Paint().apply {
                 color = android.graphics.Color.rgb(15, 23, 42)
-                textSize = 9.5f
+                textSize = 8.5f
                 isFakeBoldText = true
                 isAntiAlias = true
             }
@@ -142,90 +159,172 @@ object ExcelExporter {
             }
             val graySub = android.graphics.Paint().apply {
                 color = android.graphics.Color.rgb(100, 116, 139)
-                textSize = 8.5f
+                textSize = 8f
                 isAntiAlias = true
             }
 
             // Top Header Banner
             canvas.drawRect(0f, 0f, 595f, 65f, headerBg)
             canvas.drawRect(0f, 65f, 595f, 68f, accentPaint)
-            canvas.drawText("iGOT Karmayogi • Top Active Learners Honor Roll", 30f, 32f, titlePaint)
+            canvas.drawText("iGOT Karmayogi • Top Active Learners Honor Roll", 30f, 30f, titlePaint)
             val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
             val dateStr = sdf.format(Date())
-            canvas.drawText("Uttar Pradesh Police Training Analytics • Top ${targetList.size} Officers • As of $dateStr", 30f, 48f, subPaint)
+            canvas.drawText("Uttar Pradesh Police Training Analytics • Ranked by $criteriaLabel • Top ${targetList.size} Officers • $dateStr", 30f, 48f, subPaint)
 
             var y = 84f
 
-            // Top 3 Podium Cards (if available)
+            // Top 3 Podium Cards (if available) - Premium Metallic Honor Tiles
             if (targetList.size >= 3) {
                 val cardWidth = 168f
-                val cardHeight = 72f
+                val cardHeight = 88f
                 val gap = 12f
                 val startX = 30f
 
                 val top3 = targetList.take(3)
-                val ranks = listOf("Rank 1 • GOLD MEDAL", "Rank 2 • SILVER MEDAL", "Rank 3 • BRONZE MEDAL")
-                val bgColors = listOf(
-                    android.graphics.Color.rgb(254, 243, 199), // Amber100
-                    android.graphics.Color.rgb(241, 245, 249), // Slate100
-                    android.graphics.Color.rgb(255, 237, 213)  // Orange100
+                val rankTitles = listOf("1st • GOLD TROPHY", "2nd • SILVER SHIELD", "3rd • BRONZE STAR")
+
+                // Rich metallic gradients and color themes:
+                // Gold: Radiant Amber/Gold #FFFBEB -> #FEF08A -> #F59E0B with dark golden text #78350F
+                // Silver: Polished Chrome #F8FAFC -> #E2E8F0 -> #94A3B8 with deep navy/slate text #1E293B
+                // Bronze: Rich Copper/Bronze #FFF7ED -> #FFEDD5 -> #D97706 with burnished bronze text #7C2D12
+                val gradTopColors = listOf(
+                    android.graphics.Color.rgb(255, 251, 235), // Gold top: #FFFBEB
+                    android.graphics.Color.rgb(248, 250, 252), // Silver top: #F8FAFC
+                    android.graphics.Color.rgb(255, 247, 237)  // Bronze top: #FFF7ED
+                )
+                val gradBottomColors = listOf(
+                    android.graphics.Color.rgb(254, 240, 138), // Gold bot: #FEF08A
+                    android.graphics.Color.rgb(226, 232, 240), // Silver bot: #E2E8F0
+                    android.graphics.Color.rgb(254, 215, 170)  // Bronze bot: #FED7AA
                 )
                 val borderColors = listOf(
-                    android.graphics.Color.rgb(217, 119, 6),   // Amber600
-                    android.graphics.Color.rgb(148, 163, 184), // Slate400
-                    android.graphics.Color.rgb(234, 88, 12)    // Orange600
+                    android.graphics.Color.rgb(217, 119, 6),   // Gold border: #D97706
+                    android.graphics.Color.rgb(148, 163, 184), // Silver border: #94A3B8
+                    android.graphics.Color.rgb(194, 65, 12)    // Bronze border: #C2410C
                 )
-                val rankTextColors = listOf(
-                    android.graphics.Color.rgb(180, 83, 9),
-                    android.graphics.Color.rgb(71, 85, 105),
-                    android.graphics.Color.rgb(194, 65, 12)
+                val bannerBgColors = listOf(
+                    android.graphics.Color.rgb(180, 83, 9),    // Gold banner: #B45309
+                    android.graphics.Color.rgb(71, 85, 105),   // Silver banner: #475569
+                    android.graphics.Color.rgb(154, 52, 18)    // Bronze banner: #9A3412
                 )
+                val badgePillBgs = listOf(
+                    android.graphics.Color.rgb(245, 158, 11),  // Gold badge fill: #F59E0B
+                    android.graphics.Color.rgb(100, 116, 139), // Silver badge fill: #64748B
+                    android.graphics.Color.rgb(217, 119, 6)    // Bronze badge fill: #D97706
+                )
+                val medalSymbols = listOf("🥇", "🥈", "🥉")
 
                 for (idx in 0 until 3) {
                     val l = top3[idx]
                     val x = startX + idx * (cardWidth + gap)
-                    val cardBg = android.graphics.Paint().apply { color = bgColors[idx] }
+
+                    // 1. Subtle drop shadow for depth
+                    val shadowPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.argb(25, 0, 0, 0)
+                    }
+                    canvas.drawRoundRect(x + 1.5f, y + 2f, x + cardWidth + 1.5f, y + cardHeight + 2f, 8f, 8f, shadowPaint)
+
+                    // 2. Linear metallic gradient card background
+                    val gradient = android.graphics.LinearGradient(
+                        x, y, x, y + cardHeight,
+                        gradTopColors[idx], gradBottomColors[idx],
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                    val cardBgPaint = android.graphics.Paint().apply {
+                        shader = gradient
+                        isAntiAlias = true
+                    }
+                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 8f, 8f, cardBgPaint)
+
+                    // 3. Card outline border
                     val cardBorder = android.graphics.Paint().apply {
                         color = borderColors[idx]
                         style = android.graphics.Paint.Style.STROKE
-                        strokeWidth = 1.5f
+                        strokeWidth = if (idx == 0) 1.8f else 1.2f
+                        isAntiAlias = true
                     }
+                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 8f, 8f, cardBorder)
 
-                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 6f, 6f, cardBg)
-                    canvas.drawRoundRect(x, y, x + cardWidth, y + cardHeight, 6f, 6f, cardBorder)
+                    // 4. Top header badge bar (Crown / Medal header)
+                    val bannerHeight = 18f
+                    val bannerPaint = android.graphics.Paint().apply {
+                        color = bannerBgColors[idx]
+                        isAntiAlias = true
+                    }
+                    val bannerPath = android.graphics.Path().apply {
+                        // Top-left and top-right rounded corners, flat bottom
+                        val r = 8f
+                        moveTo(x, y + r)
+                        quadTo(x, y, x + r, y)
+                        lineTo(x + cardWidth - r, y)
+                        quadTo(x + cardWidth, y, x + cardWidth, y + r)
+                        lineTo(x + cardWidth, y + bannerHeight)
+                        lineTo(x, y + bannerHeight)
+                        close()
+                    }
+                    canvas.drawPath(bannerPath, bannerPaint)
 
-                    val rankPaint = android.graphics.Paint().apply {
-                        color = rankTextColors[idx]
-                        textSize = 8f
+                    // Medal symbol & Title on the ribbon
+                    val bannerTextPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 8.5f
                         isFakeBoldText = true
                         isAntiAlias = true
                     }
-                    canvas.drawText(ranks[idx], x + 8f, y + 15f, rankPaint)
+                    canvas.drawText("${medalSymbols[idx]} ${rankTitles[idx]}", x + 8f, y + 12.5f, bannerTextPaint)
 
+                    // 5. Officer Name (Bold, High Contrast)
                     val namePaint = android.graphics.Paint().apply {
-                        color = android.graphics.Color.rgb(15, 23, 42)
+                        color = android.graphics.Color.rgb(15, 23, 42) // Dark Navy
                         textSize = 10f
                         isFakeBoldText = true
                         isAntiAlias = true
                     }
                     val truncName = if (l.name.length > 20) l.name.take(18) + "..." else l.name
-                    canvas.drawText(truncName, x + 8f, y + 30f, namePaint)
+                    canvas.drawText(truncName, x + 8f, y + 33f, namePaint)
 
-                    val metaPaint = android.graphics.Paint().apply {
-                        color = android.graphics.Color.rgb(100, 116, 139)
-                        textSize = 8.5f
+                    // 6. Officer Designation
+                    val desigPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(71, 85, 105) // Slate 600
+                        textSize = 8f
                         isAntiAlias = true
                     }
-                    val desigText = if (l.designation.length > 22) l.designation.take(20) + "..." else l.designation
-                    canvas.drawText(desigText, x + 8f, y + 44f, metaPaint)
+                    val desigText = if (l.designation.length > 24) l.designation.take(22) + "..." else l.designation
+                    canvas.drawText(desigText, x + 8f, y + 46f, desigPaint)
 
-                    val badgePaint = android.graphics.Paint().apply {
-                        color = rankTextColors[idx]
-                        textSize = 10f
+                    // 7. Unit / Posting (if present)
+                    val postPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(100, 116, 139) // Slate 500
+                        textSize = 7.5f
+                        isAntiAlias = true
+                    }
+                    val postText = if (l.posting.isNotBlank()) {
+                        if (l.posting.length > 24) "📍 " + l.posting.take(20) + "..." else "📍 " + l.posting
+                    } else "📍 UP Police"
+                    canvas.drawText(postText, x + 8f, y + 58f, postPaint)
+
+                    // 8. Bottom Highlight Badge Pill (Completed courses & Exam stats)
+                    val pillY = y + 64f
+                    val pillHeight = 16f
+                    val pillWidth = cardWidth - 16f
+                    val pillBgPaint = android.graphics.Paint().apply {
+                        color = badgePillBgs[idx]
+                        isAntiAlias = true
+                    }
+                    canvas.drawRoundRect(x + 8f, pillY, x + 8f + pillWidth, pillY + pillHeight, 4f, 4f, pillBgPaint)
+
+                    val pillTextPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 8f
                         isFakeBoldText = true
                         isAntiAlias = true
                     }
-                    canvas.drawText("${l.completedCount} Courses Completed", x + 8f, y + 61f, badgePaint)
+                    val statBadge = if (l.passedCount > 0) {
+                        "★ ${l.completedCount} Courses • ${l.passedCount} Passed (${l.passRate}%)"
+                    } else {
+                        "★ ${l.completedCount} Courses Completed"
+                    }
+                    canvas.drawText(statBadge, x + 12f, pillY + 11.5f, pillTextPaint)
                 }
 
                 y += cardHeight + 16f
@@ -237,10 +336,18 @@ object ExcelExporter {
                 c.drawLine(30f, curY, 565f, curY, linePaint)
                 c.drawLine(30f, curY + 20f, 565f, curY + 20f, linePaint)
 
-                c.drawText("RANK", 36f, curY + 14f, boldPaint.apply { textSize = 8.5f })
-                c.drawText("OFFICER NAME", 80f, curY + 14f, boldPaint)
-                c.drawText("DESIGNATION", 270f, curY + 14f, boldPaint)
-                c.drawText("COMPLETED COURSES", 450f, curY + 14f, boldPaint)
+                c.drawText("RANK", 36f, curY + 14f, boldPaint.apply { textSize = 8f })
+                c.drawText("OFFICER NAME", 75f, curY + 14f, boldPaint.apply { textSize = 8f })
+                c.drawText("DESIGNATION", 220f, curY + 14f, boldPaint.apply { textSize = 8f })
+                if (includePosting) {
+                    c.drawText("POSTING", 340f, curY + 14f, boldPaint.apply { textSize = 8f })
+                    c.drawText("COURSES", 440f, curY + 14f, boldPaint.apply { textSize = 8f })
+                    c.drawText("EXAM / SCORE", 500f, curY + 14f, boldPaint.apply { textSize = 8f })
+                } else {
+                    c.drawText("COURSES", 370f, curY + 14f, boldPaint.apply { textSize = 8f })
+                    c.drawText("PASSED / RATE", 450f, curY + 14f, boldPaint.apply { textSize = 8f })
+                    c.drawText("AVG SCORE", 520f, curY + 14f, boldPaint.apply { textSize = 8f })
+                }
             }
 
             drawTableHeader(canvas, y)
@@ -278,16 +385,35 @@ object ExcelExporter {
                     3 -> android.graphics.Color.rgb(194, 65, 12)
                     else -> android.graphics.Color.rgb(30, 41, 59)
                 }
-                canvas.drawText("#$rank", 36f, y + 13f, boldPaint.apply { color = rankColor; textSize = 9f })
+                canvas.drawText("#$rank", 36f, y + 13f, boldPaint.apply { color = rankColor; textSize = 8.5f })
 
-                val oName = if (l.name.length > 28) l.name.take(26) + "..." else l.name
-                canvas.drawText(oName, 80f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 9f })
+                val oName = if (l.name.length > 22) l.name.take(20) + "..." else l.name
+                canvas.drawText(oName, 75f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(15, 23, 42); textSize = 8.5f })
 
-                val desig = if (l.designation.length > 28) l.designation.take(26) + "..." else l.designation
-                canvas.drawText(desig, 270f, y + 13f, textPaint.apply { textSize = 8.5f })
+                val desig = if (l.designation.length > 20) l.designation.take(18) + "..." else l.designation
+                canvas.drawText(desig, 220f, y + 13f, textPaint.apply { textSize = 8f })
 
-                val countText = "${l.completedCount} Completed"
-                canvas.drawText(countText, 460f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(5, 150, 105); textSize = 9f })
+                if (includePosting) {
+                    val postText = if (l.posting.isNotBlank()) {
+                        if (l.posting.length > 18) l.posting.take(16) + "..." else l.posting
+                    } else "—"
+                    canvas.drawText(postText, 340f, y + 13f, textPaint.apply { textSize = 8f })
+
+                    val countText = "${l.completedCount}"
+                    canvas.drawText(countText, 445f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(5, 150, 105); textSize = 8.5f })
+
+                    val examText = if (l.passedCount > 0) "${l.passedCount}P (${l.passRate}%)" else if (l.failedCount > 0) "${l.failedCount}F" else "—"
+                    canvas.drawText(examText, 500f, y + 13f, textPaint.apply { textSize = 8f })
+                } else {
+                    val countText = "${l.completedCount}"
+                    canvas.drawText(countText, 375f, y + 13f, boldPaint.apply { color = android.graphics.Color.rgb(5, 150, 105); textSize = 8.5f })
+
+                    val examText = if (l.passedCount > 0) "${l.passedCount}P • ${l.passRate}%" else "—"
+                    canvas.drawText(examText, 450f, y + 13f, textPaint.apply { textSize = 8f })
+
+                    val avgText = if (l.avgScore > 0f) String.format(Locale.US, "%.1f%%", l.avgScore) else "—"
+                    canvas.drawText(avgText, 520f, y + 13f, textPaint.apply { textSize = 8f })
+                }
 
                 y += 19f
                 canvas.drawLine(30f, y, 565f, y, linePaint)
@@ -614,9 +740,22 @@ object ExcelExporter {
 
     private fun writeTopLearnersXlsx(
         outStream: OutputStream,
-        learners: List<LearnerStat>
+        learners: List<LearnerStat>,
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true
     ) {
-        val headers = listOf("Rank", "Officer Name", "Designation", "Total Completed Courses")
+        val headers = mutableListOf<String>()
+        headers.add("Rank")
+        headers.add("Officer Name")
+        headers.add("Designation")
+        if (includePosting) headers.add("Posting / Unit")
+        headers.add("Completed Courses")
+        if (includeExams) headers.add("Passed Exams")
+        if (includeExams) headers.add("Failed Exams")
+        if (includePassRate) headers.add("Pass Rate %")
+        if (includeAvgScore) headers.add("Average Score %")
 
         ZipOutputStream(BufferedOutputStream(outStream, 65536)).use { zip ->
             writeStaticXlsxParts(zip)
@@ -629,9 +768,29 @@ object ExcelExporter {
             writer.write("  <sheetFormatPr defaultRowHeight=\"18\"/>\n")
             writer.write("  <cols>\n")
             writer.write("    <col min=\"1\" max=\"1\" width=\"10\" customWidth=\"1\"/>\n")
-            writer.write("    <col min=\"2\" max=\"2\" width=\"32\" customWidth=\"1\"/>\n")
-            writer.write("    <col min=\"3\" max=\"3\" width=\"28\" customWidth=\"1\"/>\n")
-            writer.write("    <col min=\"4\" max=\"4\" width=\"26\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"2\" max=\"2\" width=\"30\" customWidth=\"1\"/>\n")
+            writer.write("    <col min=\"3\" max=\"3\" width=\"26\" customWidth=\"1\"/>\n")
+            var cCol = 4
+            if (includePosting) {
+                writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"28\" customWidth=\"1\"/>\n")
+                cCol++
+            }
+            writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"22\" customWidth=\"1\"/>\n")
+            cCol++
+            if (includeExams) {
+                writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"16\" customWidth=\"1\"/>\n")
+                cCol++
+                writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"16\" customWidth=\"1\"/>\n")
+                cCol++
+            }
+            if (includePassRate) {
+                writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"16\" customWidth=\"1\"/>\n")
+                cCol++
+            }
+            if (includeAvgScore) {
+                writer.write("    <col min=\"$cCol\" max=\"$cCol\" width=\"18\" customWidth=\"1\"/>\n")
+                cCol++
+            }
             writer.write("  </cols>\n")
             writer.write("  <sheetData>\n")
 
@@ -650,10 +809,42 @@ object ExcelExporter {
             for (learner in learners) {
                 val rank = rowNum - 1
                 writer.write("    <row r=\"$rowNum\">\n")
-                writer.write("      <c r=\"A$rowNum\" t=\"inlineStr\"><is><t>#$rank</t></is></c>\n")
-                writer.write("      <c r=\"B$rowNum\" t=\"inlineStr\"><is><t>${escapeXml(learner.name)}</t></is></c>\n")
-                writer.write("      <c r=\"C$rowNum\" t=\"inlineStr\"><is><t>${escapeXml(learner.designation)}</t></is></c>\n")
-                writer.write("      <c r=\"D$rowNum\" t=\"inlineStr\" s=\"2\"><is><t>${learner.completedCount} Courses Completed</t></is></c>\n")
+                var colIdx = 0
+                // Rank
+                var ref = getColumnLetter(colIdx++) + "$rowNum"
+                writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>#$rank</t></is></c>\n")
+                // Officer Name
+                ref = getColumnLetter(colIdx++) + "$rowNum"
+                writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${escapeXml(learner.name)}</t></is></c>\n")
+                // Designation
+                ref = getColumnLetter(colIdx++) + "$rowNum"
+                writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${escapeXml(learner.designation)}</t></is></c>\n")
+                // Posting
+                if (includePosting) {
+                    ref = getColumnLetter(colIdx++) + "$rowNum"
+                    writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${escapeXml(learner.posting.ifEmpty { "—" })}</t></is></c>\n")
+                }
+                // Completed courses
+                ref = getColumnLetter(colIdx++) + "$rowNum"
+                writer.write("      <c r=\"$ref\" t=\"inlineStr\" s=\"2\"><is><t>${learner.completedCount}</t></is></c>\n")
+                // Passed exams
+                if (includeExams) {
+                    ref = getColumnLetter(colIdx++) + "$rowNum"
+                    writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${learner.passedCount}</t></is></c>\n")
+                    ref = getColumnLetter(colIdx++) + "$rowNum"
+                    writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${learner.failedCount}</t></is></c>\n")
+                }
+                // Pass rate %
+                if (includePassRate) {
+                    ref = getColumnLetter(colIdx++) + "$rowNum"
+                    writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>${learner.passRate}%</t></is></c>\n")
+                }
+                // Avg score %
+                if (includeAvgScore) {
+                    ref = getColumnLetter(colIdx++) + "$rowNum"
+                    val avgStr = if (learner.avgScore > 0f) String.format(Locale.US, "%.1f%%", learner.avgScore) else "—"
+                    writer.write("      <c r=\"$ref\" t=\"inlineStr\"><is><t>$avgStr</t></is></c>\n")
+                }
                 writer.write("    </row>\n")
                 rowNum++
             }

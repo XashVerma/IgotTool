@@ -89,7 +89,15 @@ data class LearnerStat(
     val key: String,
     val name: String,
     val designation: String,
-    val completedCount: Int
+    val completedCount: Int,
+    val passedCount: Int = 0,
+    val failedCount: Int = 0,
+    val passRate: Int = 0,
+    val avgScore: Float = 0f,
+    val posting: String = "",
+    val pno: String = "",
+    val phone: String = "",
+    val performanceScore: Float = 0f
 )
 
 data class KpiMetrics(

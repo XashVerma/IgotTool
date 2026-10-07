@@ -312,11 +312,17 @@ fun LearnerAvatarChip(
                 color = StatusCompletedBg,
                 shape = RoundedCornerShape(10.dp)
             ) {
+                val badgeText = if (learner.passedCount > 0) {
+                    "🏆 ${learner.completedCount} C • ${learner.passRate}% P"
+                } else {
+                    "🏆 ${learner.completedCount} Courses"
+                }
                 Text(
-                    text = "🏆 ${learner.completedCount} Courses",
+                    text = badgeText,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     color = StatusCompleted,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }

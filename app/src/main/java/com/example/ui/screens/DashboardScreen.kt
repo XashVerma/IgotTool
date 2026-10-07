@@ -860,12 +860,28 @@ fun DashboardScreen(
         if (state.isTopOfficersExportDialogOpen) {
             ExportTopOfficersDialog(
                 topLearners = state.topLearners,
-                onExport = { count, format ->
+                onExport = { count, format, criteria, includePosting, includeExams, includePassRate, includeAvgScore ->
                     viewModel.openTopOfficersExportDialog(false)
                     val msg = if (format == TopOfficersExportFormat.INFOGRAPHIC_PDF) {
-                        viewModel.exportTopLearnersToPdf(context, limit = count)
+                        viewModel.exportTopLearnersToPdf(
+                            context = context,
+                            limit = count,
+                            criteria = criteria,
+                            includePosting = includePosting,
+                            includeExams = includeExams,
+                            includePassRate = includePassRate,
+                            includeAvgScore = includeAvgScore
+                        )
                     } else {
-                        viewModel.exportTopLearnersToXlsx(context, limit = count)
+                        viewModel.exportTopLearnersToXlsx(
+                            context = context,
+                            limit = count,
+                            criteria = criteria,
+                            includePosting = includePosting,
+                            includeExams = includeExams,
+                            includePassRate = includePassRate,
+                            includeAvgScore = includeAvgScore
+                        )
                     }
                     viewModel.setStatusMessage(msg)
                 },
@@ -913,7 +929,9 @@ fun DashboardScreen(
                 onSelectAllPostings = { viewModel.selectAllPostings() },
                 onClearPostings = { viewModel.clearPostingFilters() },
                 onResetAll = { viewModel.resetAllFilters() },
-                onDismiss = { viewModel.openSlicersSheet(false) }
+                onDismiss = { viewModel.openSlicersSheet(false) },
+                selectedCoursesOfficersCount = state.selectedCoursesCompletedOfficersCount,
+                selectedPostingsOfficersCount = state.selectedPostingsOfficersCount
             )
         }
 

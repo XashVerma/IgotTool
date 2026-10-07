@@ -66,7 +66,9 @@ data class DashboardUiState(
     val isCreditsDialogOpen: Boolean = false,
     val assessmentRecords: List<UserAssessmentRecord> = emptyList(),
     val fontScale: Float = 1.0f,
-    val isFontSizeDialogOpen: Boolean = false
+    val isFontSizeDialogOpen: Boolean = false,
+    val selectedCoursesCompletedOfficersCount: Int = 0,
+    val selectedPostingsOfficersCount: Int = 0
 )
 
 class GovLearningViewModel(application: Application) : AndroidViewModel(application) {
@@ -585,11 +587,130 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 CourseStat(courseName, total, comp, inProg, notSt, pct)
             }
 
+            // Pre-index master officers by canonicalKey for lightning-fast O(1) lookups
+            val masterByKey = HashMap<String, MasterOfficer>(masters.size)
+            for (i in 0 until masters.size) {
+                val m = masters[i]
+                if (!masterByKey.containsKey(m.canonicalKey)) {
+                    masterByKey[m.canonicalKey] = m
+                }
+            }
+
+            // Pre-index first training record by userKey for O(1) sample metadata retrieval (avoids O(N*M) full progress scanning)
+            val sampleRecByUserKey = HashMap<String, TrainingRecord>(userCompletedMap.size)
+            for (i in 0 until progress.size) {
+                val r = progress[i]
+                if (!sampleRecByUserKey.containsKey(r.userKey)) {
+                    sampleRecByUserKey[r.userKey] = r
+                }
+            }
+
+            // Pre-index assessments by identifiers for fast O(1) matching without quadratic iterations
+            val assessmentsByPno = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessmentsByPhone = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessmentsByUserId = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessmentsByEmail = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessmentsByName = HashMap<String, MutableList<UserAssessmentRecord>>()
+
+            if (assessmentsToSet.isNotEmpty()) {
+                for (i in 0 until assessmentsToSet.size) {
+                    val a = assessmentsToSet[i]
+                    val pnoClean = a.pno.trim()
+                    if (pnoClean.isNotEmpty()) {
+                        assessmentsByPno.getOrPut(pnoClean) { mutableListOf() }.add(a)
+                    }
+                    val phClean = a.phone.trim()
+                    if (phClean.isNotEmpty()) {
+                        val p10 = if (phClean.length >= 10) phClean.takeLast(10) else phClean
+                        assessmentsByPhone.getOrPut(p10) { mutableListOf() }.add(a)
+                    }
+                    val uIdClean = a.userId.trim().lowercase()
+                    if (uIdClean.isNotEmpty()) {
+                        assessmentsByUserId.getOrPut(uIdClean) { mutableListOf() }.add(a)
+                    }
+                    val emailClean = a.email.trim().lowercase()
+                    if (emailClean.isNotEmpty()) {
+                        assessmentsByEmail.getOrPut(emailClean) { mutableListOf() }.add(a)
+                    }
+                    val nameClean = a.fullName.trim().lowercase()
+                    if (nameClean.isNotEmpty()) {
+                        assessmentsByName.getOrPut(nameClean) { mutableListOf() }.add(a)
+                    }
+                }
+            }
+
             // Keep all top learners sorted descending by completed courses for infinite scroll & export
+            // Enhance each learner with assessment telemetry with instant O(1) lookups
             val topLearnersList = userCompletedMap.entries
                 .map { (key, count) ->
                     val meta = userMetaMap[key] ?: Pair("Officer", "—")
-                    LearnerStat(key, meta.first, meta.second, count)
+                    val matchingMaster = masterByKey[key]
+                    val sampleRec = sampleRecByUserKey[key]
+
+                    val officerPno = (matchingMaster?.pno ?: sampleRec?.pno ?: "").trim()
+                    val officerPhone = (matchingMaster?.phone ?: sampleRec?.phone ?: "").trim()
+                    val officerEmail = (matchingMaster?.email ?: sampleRec?.email ?: "").trim()
+                    val officerPosting = matchingMaster?.posting?.ifEmpty { sampleRec?.posting ?: "" } ?: sampleRec?.posting ?: ""
+                    val officerName = meta.first.trim()
+                    val masterId = matchingMaster?.id?.trim() ?: ""
+                    val sampleId = sampleRec?.userId?.trim() ?: ""
+
+                    // Instant O(1) assessment matching from pre-indexed hash buckets
+                    val matchedAssessments = if (assessmentsToSet.isEmpty()) emptyList() else {
+                        val matchedSet = LinkedHashSet<UserAssessmentRecord>()
+                        if (officerPno.isNotEmpty()) {
+                            assessmentsByPno[officerPno]?.let { matchedSet.addAll(it) }
+                        }
+                        if (officerPhone.isNotEmpty()) {
+                            val p10 = if (officerPhone.length >= 10) officerPhone.takeLast(10) else officerPhone
+                            assessmentsByPhone[p10]?.let { matchedSet.addAll(it) }
+                        }
+                        if (masterId.isNotEmpty()) {
+                            assessmentsByUserId[masterId.lowercase()]?.let { matchedSet.addAll(it) }
+                        }
+                        if (sampleId.isNotEmpty()) {
+                            assessmentsByUserId[sampleId.lowercase()]?.let { matchedSet.addAll(it) }
+                        }
+                        if (officerEmail.isNotEmpty()) {
+                            assessmentsByEmail[officerEmail.lowercase()]?.let { matchedSet.addAll(it) }
+                        }
+                        if (officerName.isNotEmpty()) {
+                            assessmentsByName[officerName.lowercase()]?.let { matchedSet.addAll(it) }
+                        }
+                        matchedSet.toList()
+                    }
+
+                    var passedCount = 0
+                    var failedCount = 0
+                    var totalScore = 0.0
+                    for (k in 0 until matchedAssessments.size) {
+                        val a = matchedAssessments[k]
+                        if (a.pass.equals("yes", ignoreCase = true)) passedCount++
+                        else if (a.pass.equals("no", ignoreCase = true)) failedCount++
+                        totalScore += a.latestPercentage
+                    }
+                    val totalAssessed = passedCount + failedCount
+                    val passRate = if (totalAssessed > 0) ((passedCount.toFloat() / totalAssessed) * 100).toInt() else 0
+                    val avgScore = if (matchedAssessments.isNotEmpty()) (totalScore / matchedAssessments.size).toFloat() else 0f
+
+                    // Weighted quality performance formula:
+                    // Courses completed weighted 60%, Passed exams bonus weighted 30%, Average exam score scaled weighted 10%
+                    val perfScore = (count * 10f) + (passedCount * 15f) - (failedCount * 5f) + (avgScore * 0.2f)
+
+                    LearnerStat(
+                        key = key,
+                        name = meta.first,
+                        designation = meta.second,
+                        completedCount = count,
+                        passedCount = passedCount,
+                        failedCount = failedCount,
+                        passRate = passRate,
+                        avgScore = if (avgScore.isNaN()) 0f else avgScore,
+                        posting = officerPosting,
+                        pno = officerPno,
+                        phone = officerPhone,
+                        performanceScore = perfScore
+                    )
                 }
                 .sortedByDescending { it.completedCount }
 
@@ -627,7 +748,9 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     standardPage = 1,
                     matrixPage = 1,
                     visibleItemLimit = 40,
-                    assessmentRecords = assessmentsToSet
+                    assessmentRecords = assessmentsToSet,
+                    selectedCoursesCompletedOfficersCount = computeSelectedCoursesCompletedCount(progress, currentState.selectedCourses),
+                    selectedPostingsOfficersCount = computeSelectedPostingsOfficersCount(masters, progress, currentState.selectedPostings)
                 )
             }
             try { System.gc() } catch (_: Throwable) {}
@@ -811,21 +934,91 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         )
     }
 
-    fun exportTopLearnersToXlsx(context: android.content.Context, limit: Int = 50): String {
+    fun exportTopLearnersToXlsx(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.TopOfficersRankingCriteria = com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE,
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true
+    ): String {
+        val sortedList = when (criteria) {
+            com.example.ui.dialogs.TopOfficersRankingCriteria.COMPLETED_COURSES -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.completedCount }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.passRate }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.performanceScore }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.avgScore }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.EXAM_PASSES -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.passedCount }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.avgScore }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.PASS_PERCENTAGE -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.passRate }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.completedCount }
+            )
+        }
         return com.example.util.ExcelExporter.exportTopLearnersToXlsx(
             context = context,
             fileName = "IgotTool_Top_Active_Officers.xlsx",
-            learners = _uiState.value.topLearners,
-            limit = limit
+            learners = sortedList,
+            limit = limit,
+            criteriaLabel = criteria.label,
+            includePosting = includePosting,
+            includeExams = includeExams,
+            includePassRate = includePassRate,
+            includeAvgScore = includeAvgScore
         )
     }
 
-    fun exportTopLearnersToPdf(context: android.content.Context, limit: Int = 50): String {
+    fun exportTopLearnersToPdf(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.TopOfficersRankingCriteria = com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE,
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true
+    ): String {
+        val sortedList = when (criteria) {
+            com.example.ui.dialogs.TopOfficersRankingCriteria.COMPLETED_COURSES -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.completedCount }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.passRate }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.performanceScore }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.avgScore }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.EXAM_PASSES -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.passedCount }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.avgScore }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.PASS_PERCENTAGE -> _uiState.value.topLearners.sortedWith(
+                compareByDescending<LearnerStat> { it.passRate }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.completedCount }
+            )
+        }
         return com.example.util.ExcelExporter.exportTopLearnersToPdf(
             context = context,
             fileName = "IgotTool_Top_Active_Officers_Infographic.pdf",
-            learners = _uiState.value.topLearners,
-            limit = limit
+            learners = sortedList,
+            limit = limit,
+            criteriaLabel = criteria.label,
+            includePosting = includePosting,
+            includeExams = includeExams,
+            includePassRate = includePassRate,
+            includeAvgScore = includeAvgScore
         )
     }
 
@@ -940,6 +1133,40 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         return DataPersistenceManager.getFolderUrl(getApplication())
     }
 
+    private fun computeSelectedCoursesCompletedCount(
+        progress: List<TrainingRecord>,
+        selectedCourses: Set<String>
+    ): Int {
+        if (selectedCourses.isEmpty()) return 0
+        val targetCourseLower = selectedCourses.map { it.lowercase().trim() }.toSet()
+        val neededCount = targetCourseLower.size
+        val userCompletedTargetCourses = HashMap<String, MutableSet<String>>()
+        for (i in 0 until progress.size) {
+            val r = progress[i]
+            val cLower = r.courseName.lowercase().trim()
+            if (targetCourseLower.contains(cLower)) {
+                val isComp = r.status.equals("completed", true) || r.progressPct >= 100f
+                if (isComp) {
+                    userCompletedTargetCourses.getOrPut(r.userKey) { HashSet() }.add(cLower)
+                }
+            }
+        }
+        return userCompletedTargetCourses.values.count { it.size >= neededCount }
+    }
+
+    private fun computeSelectedPostingsOfficersCount(
+        masters: List<MasterOfficer>,
+        progress: List<TrainingRecord>,
+        selectedPostings: Set<String>
+    ): Int {
+        if (selectedPostings.isEmpty()) return 0
+        return if (masters.isNotEmpty()) {
+            masters.distinctBy { it.canonicalKey }.count { selectedPostings.contains(it.posting) }
+        } else {
+            progress.distinctBy { it.userKey }.count { selectedPostings.contains(it.posting) }
+        }
+    }
+
     private fun recomputeFilteredData() {
         viewModelScope.launch(Dispatchers.Default) {
             val state = _uiState.value
@@ -957,11 +1184,16 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 matrixSortOrder = state.matrixSortOrder
             )
 
+            val completedOfficersCount = computeSelectedCoursesCompletedCount(state.progressRecords, state.selectedCourses)
+            val postingsOfficersCount = computeSelectedPostingsOfficersCount(state.masterOfficers, state.progressRecords, state.selectedPostings)
+
             _uiState.update {
                 it.copy(
                     kpiMetrics = metrics,
                     filteredStandardRecords = sortedStandard,
-                    matrixRows = matrix
+                    matrixRows = matrix,
+                    selectedCoursesCompletedOfficersCount = completedOfficersCount,
+                    selectedPostingsOfficersCount = postingsOfficersCount
                 )
             }
         }

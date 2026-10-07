@@ -34,7 +34,9 @@ fun SlicersBottomSheet(
     onSelectAllPostings: () -> Unit,
     onClearPostings: () -> Unit,
     onResetAll: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    selectedCoursesOfficersCount: Int = 0,
+    selectedPostingsOfficersCount: Int = 0
 ) {
     var courseSearch by remember { mutableStateOf("") }
     var postingSearch by remember { mutableStateOf("") }
@@ -112,7 +114,8 @@ fun SlicersBottomSheet(
                             Text("Courses", fontWeight = FontWeight.SemiBold)
                             if (selectedCourses.isNotEmpty()) {
                                 Badge(containerColor = GovSky600) {
-                                    Text(selectedCourses.size.toString(), color = Color.White)
+                                    val countText = "${selectedCourses.size} ($selectedCoursesOfficersCount)"
+                                    Text(countText, color = Color.White)
                                 }
                             }
                         }
@@ -126,7 +129,8 @@ fun SlicersBottomSheet(
                             Text("Posting Places", fontWeight = FontWeight.SemiBold)
                             if (selectedPostings.isNotEmpty()) {
                                 Badge(containerColor = Color(0xFF4F46E5)) {
-                                    Text(selectedPostings.size.toString(), color = Color.White)
+                                    val countText = "${selectedPostings.size} ($selectedPostingsOfficersCount)"
+                                    Text(countText, color = Color.White)
                                 }
                             }
                         }
