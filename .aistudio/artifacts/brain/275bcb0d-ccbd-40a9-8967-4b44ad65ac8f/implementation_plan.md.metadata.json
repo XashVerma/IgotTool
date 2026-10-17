@@ -1,0 +1,6 @@
+{
+  "summary": "Implementation plan to resolve missing data in Verified and Not-Verified tiles. Updates SampleData with realistic demo status distribution (~80% Verified, ~20% Not-Verified), enhances CsvParser with robust flexible header matching and progress-to-master synthesis preservation, and ensures cross-linking across all datasets in GovLearningViewModel.",
+  "updatedAt": "2026-10-17T19:41:31.663586081Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

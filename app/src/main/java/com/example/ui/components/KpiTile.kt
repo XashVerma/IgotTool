@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.KpiMetrics
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 data class TileInfo(
     val id: String,
     val title: String,
@@ -102,26 +105,64 @@ fun KpiTilesGrid(
             icon = Icons.Default.ContentCopy,
             gradientColors = listOf(Color(0xFF7E22CE), Color(0xFF9333EA)),
             testTag = "kpi_duplicates"
+        ),
+        TileInfo(
+            id = "Verified",
+            title = "Verified",
+            subLabel = "सत्यापित (VERIFIED)",
+            count = metrics.verified,
+            pct = metrics.verifiedPct,
+            icon = Icons.Default.VerifiedUser,
+            gradientColors = listOf(Color(0xFF0F766E), Color(0xFF14B8A6)),
+            testTag = "kpi_verified"
+        ),
+        TileInfo(
+            id = "Not-Verified",
+            title = "Not-Verified",
+            subLabel = "गैर-सत्यापित",
+            count = metrics.notVerified,
+            pct = metrics.notVerifiedPct,
+            icon = Icons.Default.GppBad,
+            gradientColors = listOf(Color(0xFF9F1239), Color(0xFFE11D48)),
+            testTag = "kpi_not_verified"
         )
     )
 
-    Column(
+    // 2 rows of 3 per page with horizontal page swipe
+    val pages = tiles.chunked(6)
+    val pagerState = rememberPagerState(pageCount = { pages.size })
+
+    HorizontalPager(
+        state = pagerState,
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Grid with 2 rows of 3 on standard mobile, or 3 rows of 2
-        for (rowChunk in tiles.chunked(3)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                rowChunk.forEach { tile ->
-                    KpiTileCard(
-                        tile = tile,
-                        isActive = activeTiles.contains(tile.id),
-                        onClick = { onTileClick(tile.id) },
-                        modifier = Modifier.weight(1f)
-                    )
+        pageSpacing = 8.dp
+    ) { pageIndex ->
+        val pageTiles = pages[pageIndex]
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val rows = pageTiles.chunked(3)
+            for (r in 0 until 2) {
+                val rowTiles = if (r < rows.size) rows[r] else emptyList()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (c in 0 until 3) {
+                        if (c < rowTiles.size) {
+                            val tile = rowTiles[c]
+                            KpiTileCard(
+                                tile = tile,
+                                isActive = activeTiles.contains(tile.id),
+                                onClick = { onTileClick(tile.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            // Empty slot placeholder reserved for future tiles
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }

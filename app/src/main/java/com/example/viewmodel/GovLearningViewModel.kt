@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CloudSyncService
@@ -9,6 +10,7 @@ import com.example.data.DataPersistenceManager
 import com.example.data.IngestResult
 import com.example.data.SampleData
 import com.example.model.*
+import com.example.util.ExcelExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,7 @@ data class DashboardUiState(
     val kpiMetrics: KpiMetrics = KpiMetrics(),
     val courseStats: List<CourseStat> = emptyList(),
     val topLearners: List<LearnerStat> = emptyList(),
+    val allTopLearners: List<LearnerStat> = emptyList(),
     val allCourseNames: List<Pair<String, Int>> = emptyList(),
     val allPostingNames: List<Pair<String, Int>> = emptyList(),
     val filteredStandardRecords: List<TrainingRecord> = emptyList(),
@@ -63,6 +66,8 @@ data class DashboardUiState(
     val isExportDialogOpen: Boolean = false,
     val isMatrixExportDialogOpen: Boolean = false,
     val isTopOfficersExportDialogOpen: Boolean = false,
+    val isCoursesExportDialogOpen: Boolean = false,
+    val isCoursesVerticalModalOpen: Boolean = false,
     val isCreditsDialogOpen: Boolean = false,
     val assessmentRecords: List<UserAssessmentRecord> = emptyList(),
     val fontScale: Float = 1.0f,
@@ -75,6 +80,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+    private var filterJob: kotlinx.coroutines.Job? = null
 
     init {
         restoreOrLoadInitialData()
@@ -579,12 +585,56 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 .map { Pair(it.key, it.value) }
                 .sortedByDescending { it.second }
 
+            // Pre-index assessments by course name (case-insensitive) for lightning-fast matching
+            val assessmentsByCourse = HashMap<String, MutableList<UserAssessmentRecord>>()
+            if (assessmentsToSet.isNotEmpty()) {
+                for (i in 0 until assessmentsToSet.size) {
+                    val a = assessmentsToSet[i]
+                    val cNameClean = a.courseName.trim().lowercase()
+                    if (cNameClean.isNotEmpty()) {
+                        assessmentsByCourse.getOrPut(cNameClean) { mutableListOf() }.add(a)
+                    }
+                }
+            }
+
             val courseStatsList = allCourses.map { (courseName, total) ->
                 val comp = courseCompMap[courseName] ?: 0
                 val inProg = courseInProgMap[courseName] ?: 0
                 val notSt = courseNotStMap[courseName] ?: 0
                 val pct = if (total > 0) ((comp.toFloat() / total) * 100).toInt() else 0
-                CourseStat(courseName, total, comp, inProg, notSt, pct)
+
+                val matchedAssessments = assessmentsByCourse[courseName.trim().lowercase()] ?: emptyList()
+                val hasAssessment = matchedAssessments.isNotEmpty()
+                var passedCount = 0
+                var failedCount = 0
+                var totalScore = 0.0
+                for (k in 0 until matchedAssessments.size) {
+                    val a = matchedAssessments[k]
+                    val p = a.pass.trim().lowercase()
+                    if (p == "yes" || p == "pass" || p == "y" || p == "passed") {
+                        passedCount++
+                    } else if (p == "no" || p == "fail" || p == "n" || p == "failed") {
+                        failedCount++
+                    }
+                    totalScore += a.latestPercentage
+                }
+                val totalAssessed = passedCount + failedCount
+                val passRate = if (totalAssessed > 0) ((passedCount.toFloat() / totalAssessed) * 100).toInt() else 0
+                val avgScore = if (matchedAssessments.isNotEmpty()) (totalScore / matchedAssessments.size).toFloat() else 0f
+
+                CourseStat(
+                    courseName = courseName,
+                    totalEnrolled = total,
+                    completed = comp,
+                    inProgress = inProg,
+                    notStarted = notSt,
+                    completionPct = pct,
+                    hasAssessment = hasAssessment,
+                    passedCount = passedCount,
+                    failedCount = failedCount,
+                    passRate = passRate,
+                    avgScore = if (avgScore.isNaN()) 0f else avgScore
+                )
             }
 
             // Pre-index master officers by canonicalKey for lightning-fast O(1) lookups
@@ -610,7 +660,6 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             val assessmentsByPhone = HashMap<String, MutableList<UserAssessmentRecord>>()
             val assessmentsByUserId = HashMap<String, MutableList<UserAssessmentRecord>>()
             val assessmentsByEmail = HashMap<String, MutableList<UserAssessmentRecord>>()
-            val assessmentsByName = HashMap<String, MutableList<UserAssessmentRecord>>()
 
             if (assessmentsToSet.isNotEmpty()) {
                 for (i in 0 until assessmentsToSet.size) {
@@ -631,10 +680,6 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     val emailClean = a.email.trim().lowercase()
                     if (emailClean.isNotEmpty()) {
                         assessmentsByEmail.getOrPut(emailClean) { mutableListOf() }.add(a)
-                    }
-                    val nameClean = a.fullName.trim().lowercase()
-                    if (nameClean.isNotEmpty()) {
-                        assessmentsByName.getOrPut(nameClean) { mutableListOf() }.add(a)
                     }
                 }
             }
@@ -674,9 +719,6 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                         if (officerEmail.isNotEmpty()) {
                             assessmentsByEmail[officerEmail.lowercase()]?.let { matchedSet.addAll(it) }
                         }
-                        if (officerName.isNotEmpty()) {
-                            assessmentsByName[officerName.lowercase()]?.let { matchedSet.addAll(it) }
-                        }
                         matchedSet.toList()
                     }
 
@@ -697,6 +739,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     // Courses completed weighted 60%, Passed exams bonus weighted 30%, Average exam score scaled weighted 10%
                     val perfScore = (count * 10f) + (passedCount * 15f) - (failedCount * 5f) + (avgScore * 0.2f)
 
+                    val officerUserId = if (sampleId.isNotEmpty()) sampleId else masterId
+
                     LearnerStat(
                         key = key,
                         name = meta.first,
@@ -709,10 +753,19 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                         posting = officerPosting,
                         pno = officerPno,
                         phone = officerPhone,
-                        performanceScore = perfScore
+                        performanceScore = perfScore,
+                        userId = officerUserId
                     )
                 }
-                .sortedByDescending { it.completedCount }
+                .distinctBy { getCanonicalLearnerKey(it) }
+                .sortedWith(
+                    compareByDescending<LearnerStat> { it.completedCount }
+                        .thenByDescending { it.passedCount }
+                        .thenByDescending { it.avgScore }
+                        .thenByDescending { it.passRate }
+                        .thenByDescending { it.performanceScore }
+                        .thenBy { it.name }
+                )
 
             val currentState = _uiState.value
             val (metrics, sortedStandard, matrix) = calculateFilteredAndMatrix(
@@ -737,6 +790,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     allPostingNames = allPostings,
                     courseStats = courseStatsList,
                     topLearners = topLearnersList,
+                    allTopLearners = topLearnersList,
                     kpiMetrics = metrics,
                     filteredStandardRecords = sortedStandard,
                     matrixRows = matrix,
@@ -782,6 +836,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     allPostingNames = emptyList(),
                     courseStats = emptyList(),
                     topLearners = emptyList(),
+                    allTopLearners = emptyList(),
                     filteredStandardRecords = emptyList(),
                     matrixRows = emptyList(),
                     standardPage = 1,
@@ -934,6 +989,179 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         )
     }
 
+    private fun getCanonicalLearnerKey(l: LearnerStat): String {
+        val p = l.pno.trim()
+        if (p.isNotEmpty()) return "PNO_$p"
+        val uid = l.userId.trim()
+        if (uid.isNotEmpty()) return "IGOT_$uid"
+        val ph = l.phone.trim()
+        if (ph.isNotEmpty()) {
+            val p10 = if (ph.length >= 10) ph.takeLast(10) else ph
+            return "PH_$p10"
+        }
+        val nm = l.name.trim().lowercase().filterNot { it.isWhitespace() }
+        if (nm.isNotEmpty()) return "NM_$nm"
+        return l.key
+    }
+
+    private fun prepareScopedTopLearners(
+        baseLearners: List<LearnerStat>,
+        criteria: com.example.ui.dialogs.TopOfficersRankingCriteria
+    ): List<LearnerStat> {
+        val state = _uiState.value
+        val selectedCoursesList = state.selectedCourses.toList()
+
+        // 1. Absolute deduplication by canonical officer identity
+        val distinctOfficers = baseLearners.distinctBy { getCanonicalLearnerKey(it) }
+
+        val isAlreadyScoped = selectedCoursesList.isNotEmpty() && baseLearners.isNotEmpty() &&
+            (baseLearners === state.topLearners || baseLearners.any { it.performanceScore != 0f })
+
+        // 2. If courses are selected, calculate exact stats for the selected courses via single-pass indexing
+        val scopedList = if (selectedCoursesList.isNotEmpty() && !isAlreadyScoped) {
+            val selLower = selectedCoursesList.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+
+            // Pre-index progress records in O(P) single pass for instant lookups
+            val progressByOfficerKey = HashMap<String, MutableList<TrainingRecord>>()
+            val progressByPno = HashMap<String, MutableList<TrainingRecord>>()
+            val progressByUserId = HashMap<String, MutableList<TrainingRecord>>()
+            val progressByPhone = HashMap<String, MutableList<TrainingRecord>>()
+            val progressByName = HashMap<String, MutableList<TrainingRecord>>()
+
+            for (i in 0 until state.progressRecords.size) {
+                val r = state.progressRecords[i]
+                val rCourse = r.courseName.lowercase().trim()
+                val isProgressMatch = selLower.contains(rCourse) ||
+                    (selLower.size <= 5 && selLower.any { sel -> rCourse.isNotEmpty() && (rCourse.contains(sel) || sel.contains(rCourse)) })
+                if (isProgressMatch) {
+                    progressByOfficerKey.getOrPut(r.userKey) { ArrayList(2) }.add(r)
+                    if (r.pno.isNotBlank()) progressByPno.getOrPut(r.pno.trim()) { ArrayList(2) }.add(r)
+                    if (r.userId.isNotBlank()) progressByUserId.getOrPut(r.userId.trim().lowercase()) { ArrayList(2) }.add(r)
+                    val ph = r.phone.trim()
+                    if (ph.isNotEmpty()) {
+                        val p10 = if (ph.length >= 10) ph.takeLast(10) else ph
+                        progressByPhone.getOrPut(p10) { ArrayList(2) }.add(r)
+                    }
+                    val nm = r.fullName.trim().lowercase()
+                    if (nm.isNotEmpty()) progressByName.getOrPut(nm) { ArrayList(2) }.add(r)
+                }
+            }
+
+            // Pre-index assessment records in O(A) single pass for instant lookups
+            val assessByPno = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessByUserId = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessByPhone = HashMap<String, MutableList<UserAssessmentRecord>>()
+            val assessByName = HashMap<String, MutableList<UserAssessmentRecord>>()
+
+            for (i in 0 until state.assessmentRecords.size) {
+                val a = state.assessmentRecords[i]
+                val aC = a.courseName.lowercase().trim()
+                val aT = a.assessmentName.lowercase().trim()
+                val isMatch = selLower.contains(aC) || selLower.contains(aT) ||
+                    (selLower.size <= 5 && selLower.any { sel -> (aC.isNotEmpty() && (aC.contains(sel) || sel.contains(aC))) ||
+                        (aT.isNotEmpty() && (aT.contains(sel) || sel.contains(aT))) })
+                if (isMatch) {
+                    if (a.pno.isNotBlank()) assessByPno.getOrPut(a.pno.trim()) { ArrayList(2) }.add(a)
+                    if (a.userId.isNotBlank()) assessByUserId.getOrPut(a.userId.trim().lowercase()) { ArrayList(2) }.add(a)
+                    val ph = a.phone.trim()
+                    if (ph.isNotEmpty()) {
+                        val p10 = if (ph.length >= 10) ph.takeLast(10) else ph
+                        assessByPhone.getOrPut(p10) { ArrayList(2) }.add(a)
+                    }
+                    val nm = a.fullName.trim().lowercase()
+                    if (nm.isNotEmpty()) assessByName.getOrPut(nm) { ArrayList(2) }.add(a)
+                }
+            }
+
+            distinctOfficers.map { l ->
+                val oPno = l.pno.trim()
+                val oUserId = l.userId.trim().lowercase()
+                val oPhone = l.phone.trim()
+                val p10 = if (oPhone.length >= 10) oPhone.takeLast(10) else oPhone
+                val oNameLower = l.name.trim().lowercase()
+
+                val matchedAssessments = LinkedHashSet<UserAssessmentRecord>()
+                if (oPno.isNotEmpty()) assessByPno[oPno]?.let { matchedAssessments.addAll(it) }
+                if (oUserId.isNotEmpty()) assessByUserId[oUserId]?.let { matchedAssessments.addAll(it) }
+                if (p10.isNotEmpty()) assessByPhone[p10]?.let { matchedAssessments.addAll(it) }
+                if (oNameLower.isNotEmpty()) assessByName[oNameLower]?.let { matchedAssessments.addAll(it) }
+
+                val distinctAssessments = matchedAssessments.distinctBy {
+                    "${it.courseName.lowercase().trim()}:::${it.assessmentName.lowercase().trim()}"
+                }
+
+                var pCount = 0
+                var fCount = 0
+                var tScore = 0.0
+                for (a in distinctAssessments) {
+                    val p = a.pass.trim().lowercase()
+                    if (p in listOf("yes", "pass", "passed", "true", "1", "y")) pCount++
+                    else if (p in listOf("no", "fail", "failed", "false", "0", "n")) fCount++
+                    tScore += a.latestPercentage
+                }
+                val tAssessed = pCount + fCount
+                val pRate = if (tAssessed > 0) ((pCount.toFloat() / tAssessed) * 100).toInt() else 0
+                val avgSc = if (distinctAssessments.isNotEmpty()) (tScore / distinctAssessments.size).toFloat() else 0f
+
+                // Matched progress records for selected courses
+                val matchedProgress = LinkedHashSet<TrainingRecord>()
+                progressByOfficerKey[l.key]?.let { matchedProgress.addAll(it) }
+                if (oPno.isNotEmpty()) progressByPno[oPno]?.let { matchedProgress.addAll(it) }
+                if (oUserId.isNotEmpty()) progressByUserId[oUserId]?.let { matchedProgress.addAll(it) }
+                if (p10.isNotEmpty()) progressByPhone[p10]?.let { matchedProgress.addAll(it) }
+                if (oNameLower.isNotEmpty()) progressByName[oNameLower]?.let { matchedProgress.addAll(it) }
+
+                val distinctProgress = matchedProgress.distinctBy { it.courseName.lowercase().trim() }
+                val compInSel = distinctProgress.count { it.status.equals("completed", true) || it.progressPct >= 100f }
+                val perfScore = (compInSel * 10f) + (pCount * 15f) - (fCount * 5f) + (avgSc * 0.2f)
+
+                l.copy(
+                    completedCount = if (distinctProgress.isNotEmpty()) compInSel else l.completedCount,
+                    passedCount = pCount,
+                    failedCount = fCount,
+                    passRate = pRate,
+                    avgScore = if (avgSc.isNaN()) 0f else avgSc,
+                    performanceScore = perfScore
+                )
+            }
+        } else {
+            distinctOfficers
+        }
+
+        // 3. Multi-tier tie-breaking sorting (prevents all 1st place ties when multiple officers completed all courses)
+        return when (criteria) {
+            com.example.ui.dialogs.TopOfficersRankingCriteria.COMPLETED_COURSES -> scopedList.sortedWith(
+                compareByDescending<LearnerStat> { it.completedCount }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.avgScore }
+                    .thenByDescending { it.passRate }
+                    .thenByDescending { it.performanceScore }
+                    .thenBy { it.name }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE -> scopedList.sortedWith(
+                compareByDescending<LearnerStat> { it.performanceScore }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.avgScore }
+                    .thenBy { it.name }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.EXAM_PASSES -> scopedList.sortedWith(
+                compareByDescending<LearnerStat> { it.passedCount }
+                    .thenByDescending { it.completedCount }
+                    .thenByDescending { it.avgScore }
+                    .thenByDescending { it.passRate }
+                    .thenBy { it.name }
+            )
+            com.example.ui.dialogs.TopOfficersRankingCriteria.PASS_PERCENTAGE -> scopedList.sortedWith(
+                compareByDescending<LearnerStat> { it.passRate }
+                    .thenByDescending { it.avgScore }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.completedCount }
+                    .thenBy { it.name }
+            )
+        }
+    }
+
     fun exportTopLearnersToXlsx(
         context: android.content.Context,
         limit: Int = 50,
@@ -941,40 +1169,30 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         includePosting: Boolean = true,
         includeExams: Boolean = true,
         includePassRate: Boolean = true,
-        includeAvgScore: Boolean = true
+        includeAvgScore: Boolean = true,
+        includePno: Boolean = true,
+        customLearners: List<LearnerStat>? = null
     ): String {
-        val sortedList = when (criteria) {
-            com.example.ui.dialogs.TopOfficersRankingCriteria.COMPLETED_COURSES -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.completedCount }
-                    .thenByDescending { it.passedCount }
-                    .thenByDescending { it.passRate }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.performanceScore }
-                    .thenByDescending { it.completedCount }
-                    .thenByDescending { it.avgScore }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.EXAM_PASSES -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.passedCount }
-                    .thenByDescending { it.completedCount }
-                    .thenByDescending { it.avgScore }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.PASS_PERCENTAGE -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.passRate }
-                    .thenByDescending { it.passedCount }
-                    .thenByDescending { it.completedCount }
-            )
-        }
+        val baseList = customLearners ?: _uiState.value.topLearners
+        val sortedList = prepareScopedTopLearners(baseList, criteria)
+        val actualLimit = if (limit > 0) minOf(sortedList.size, limit) else sortedList.size
+        val selectedCoursesList = _uiState.value.selectedCourses.toList()
+        val selectedPostingsList = _uiState.value.selectedPostings.toList()
+        val activeStatusTilesList = _uiState.value.activeStatusTiles.toList()
         return com.example.util.ExcelExporter.exportTopLearnersToXlsx(
             context = context,
             fileName = "IgotTool_Top_Active_Officers.xlsx",
             learners = sortedList,
-            limit = limit,
+            limit = actualLimit,
             criteriaLabel = criteria.label,
             includePosting = includePosting,
             includeExams = includeExams,
             includePassRate = includePassRate,
-            includeAvgScore = includeAvgScore
+            includeAvgScore = includeAvgScore,
+            includePno = includePno,
+            selectedCourses = selectedCoursesList,
+            selectedPostings = selectedPostingsList,
+            activeStatusTiles = activeStatusTilesList
         )
     }
 
@@ -985,40 +1203,174 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         includePosting: Boolean = true,
         includeExams: Boolean = true,
         includePassRate: Boolean = true,
-        includeAvgScore: Boolean = true
+        includeAvgScore: Boolean = true,
+        includePno: Boolean = true,
+        customLearners: List<LearnerStat>? = null
     ): String {
-        val sortedList = when (criteria) {
-            com.example.ui.dialogs.TopOfficersRankingCriteria.COMPLETED_COURSES -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.completedCount }
-                    .thenByDescending { it.passedCount }
-                    .thenByDescending { it.passRate }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.performanceScore }
-                    .thenByDescending { it.completedCount }
-                    .thenByDescending { it.avgScore }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.EXAM_PASSES -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.passedCount }
-                    .thenByDescending { it.completedCount }
-                    .thenByDescending { it.avgScore }
-            )
-            com.example.ui.dialogs.TopOfficersRankingCriteria.PASS_PERCENTAGE -> _uiState.value.topLearners.sortedWith(
-                compareByDescending<LearnerStat> { it.passRate }
-                    .thenByDescending { it.passedCount }
-                    .thenByDescending { it.completedCount }
-            )
-        }
+        val baseList = customLearners ?: _uiState.value.topLearners
+        val sortedList = prepareScopedTopLearners(baseList, criteria)
+        val actualLimit = if (limit > 0) minOf(sortedList.size, limit) else sortedList.size
+        val selectedCoursesList = _uiState.value.selectedCourses.toList()
+        val selectedPostingsList = _uiState.value.selectedPostings.toList()
+        val activeStatusTilesList = _uiState.value.activeStatusTiles.toList()
         return com.example.util.ExcelExporter.exportTopLearnersToPdf(
             context = context,
             fileName = "IgotTool_Top_Active_Officers_Infographic.pdf",
             learners = sortedList,
-            limit = limit,
+            limit = actualLimit,
             criteriaLabel = criteria.label,
             includePosting = includePosting,
             includeExams = includeExams,
             includePassRate = includePassRate,
-            includeAvgScore = includeAvgScore
+            includeAvgScore = includeAvgScore,
+            includePno = includePno,
+            selectedCourses = selectedCoursesList,
+            selectedPostings = selectedPostingsList,
+            activeStatusTiles = activeStatusTilesList
+        )
+    }
+
+    fun exportTopLearnersToPdfAsync(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.TopOfficersRankingCriteria = com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE,
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true,
+        includePno: Boolean = true,
+        customLearners: List<LearnerStat>? = null,
+        onComplete: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(statusMessage = "Generating Top Officers PDF...") }
+            val msg = exportTopLearnersToPdf(
+                context = context,
+                limit = limit,
+                criteria = criteria,
+                includePosting = includePosting,
+                includeExams = includeExams,
+                includePassRate = includePassRate,
+                includeAvgScore = includeAvgScore,
+                includePno = includePno,
+                customLearners = customLearners
+            )
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(statusMessage = msg) }
+                onComplete(msg)
+            }
+        }
+    }
+
+    fun exportTopLearnersToXlsxAsync(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.TopOfficersRankingCriteria = com.example.ui.dialogs.TopOfficersRankingCriteria.BALANCED_PERFORMANCE,
+        includePosting: Boolean = true,
+        includeExams: Boolean = true,
+        includePassRate: Boolean = true,
+        includeAvgScore: Boolean = true,
+        includePno: Boolean = true,
+        customLearners: List<LearnerStat>? = null,
+        onComplete: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(statusMessage = "Generating Top Officers Excel file...") }
+            val msg = exportTopLearnersToXlsx(
+                context = context,
+                limit = limit,
+                criteria = criteria,
+                includePosting = includePosting,
+                includeExams = includeExams,
+                includePassRate = includePassRate,
+                includeAvgScore = includeAvgScore,
+                includePno = includePno,
+                customLearners = customLearners
+            )
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(statusMessage = msg) }
+                onComplete(msg)
+            }
+        }
+    }
+
+    fun exportCoursesToXlsx(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.CoursesRankingCriteria = com.example.ui.dialogs.CoursesRankingCriteria.MOST_ENROLLED,
+        includeBreakdown: Boolean = true,
+        includeExams: Boolean = true,
+        columns: List<com.example.ui.dialogs.CourseExportColumn> = com.example.ui.dialogs.CourseExportColumn.DEFAULT_COLUMNS,
+        totalEmployees: Int = 0,
+        customCourses: List<com.example.model.CourseStat>? = null
+    ): String {
+        val baseList = customCourses ?: _uiState.value.courseStats
+        val sorted = when (criteria) {
+            com.example.ui.dialogs.CoursesRankingCriteria.MOST_ENROLLED -> baseList.sortedByDescending { it.totalEnrolled }
+            com.example.ui.dialogs.CoursesRankingCriteria.MOST_COMPLETED -> baseList.sortedByDescending { it.completed }
+            com.example.ui.dialogs.CoursesRankingCriteria.HIGHEST_COMPLETION_RATE -> baseList.sortedByDescending { it.completionPct }
+            com.example.ui.dialogs.CoursesRankingCriteria.ASSESSED_FIRST -> baseList.sortedWith(
+                compareByDescending<com.example.model.CourseStat> { it.hasAssessment }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.totalEnrolled }
+            )
+        }
+        val effectiveEmployees = if (totalEmployees > 0) totalEmployees else {
+            if (_uiState.value.masterOfficers.isNotEmpty()) _uiState.value.masterOfficers.size
+            else if (_uiState.value.kpiMetrics.totalMasterOfficers > 0) _uiState.value.kpiMetrics.totalMasterOfficers
+            else _uiState.value.topLearners.size
+        }
+        return com.example.util.ExcelExporter.exportCoursesToXlsx(
+            context = context,
+            fileName = "IgotTool_Courses_by_Enrollment.xlsx",
+            courses = sorted,
+            limit = if (customCourses != null) sorted.size else limit,
+            criteriaLabel = criteria.label,
+            includeBreakdown = includeBreakdown,
+            includeExams = includeExams,
+            columns = columns,
+            totalEmployees = effectiveEmployees
+        )
+    }
+
+    fun exportCoursesToPdf(
+        context: android.content.Context,
+        limit: Int = 50,
+        criteria: com.example.ui.dialogs.CoursesRankingCriteria = com.example.ui.dialogs.CoursesRankingCriteria.MOST_ENROLLED,
+        includeBreakdown: Boolean = true,
+        includeExams: Boolean = true,
+        separateExamSections: Boolean = true,
+        columns: List<com.example.ui.dialogs.CourseExportColumn> = com.example.ui.dialogs.CourseExportColumn.DEFAULT_COLUMNS,
+        totalEmployees: Int = 0,
+        customCourses: List<com.example.model.CourseStat>? = null
+    ): String {
+        val baseList = customCourses ?: _uiState.value.courseStats
+        val sorted = when (criteria) {
+            com.example.ui.dialogs.CoursesRankingCriteria.MOST_ENROLLED -> baseList.sortedByDescending { it.totalEnrolled }
+            com.example.ui.dialogs.CoursesRankingCriteria.MOST_COMPLETED -> baseList.sortedByDescending { it.completed }
+            com.example.ui.dialogs.CoursesRankingCriteria.HIGHEST_COMPLETION_RATE -> baseList.sortedByDescending { it.completionPct }
+            com.example.ui.dialogs.CoursesRankingCriteria.ASSESSED_FIRST -> baseList.sortedWith(
+                compareByDescending<com.example.model.CourseStat> { it.hasAssessment }
+                    .thenByDescending { it.passedCount }
+                    .thenByDescending { it.totalEnrolled }
+            )
+        }
+        val effectiveEmployees = if (totalEmployees > 0) totalEmployees else {
+            if (_uiState.value.masterOfficers.isNotEmpty()) _uiState.value.masterOfficers.size
+            else if (_uiState.value.kpiMetrics.totalMasterOfficers > 0) _uiState.value.kpiMetrics.totalMasterOfficers
+            else _uiState.value.topLearners.size
+        }
+        return com.example.util.ExcelExporter.exportCoursesToPdf(
+            context = context,
+            fileName = "IgotTool_Courses_by_Enrollment_Infographic.pdf",
+            courses = sorted,
+            limit = if (customCourses != null) sorted.size else limit,
+            criteriaLabel = criteria.label,
+            includeBreakdown = includeBreakdown,
+            includeExams = includeExams,
+            separateExamSections = separateExamSections,
+            columns = columns,
+            totalEmployees = effectiveEmployees
         )
     }
 
@@ -1052,8 +1404,61 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openOfficerModal(userKey: String, focusCourseName: String = "") {
         val state = _uiState.value
-        val allUserRecords = state.progressRecords.filter { it.userKey == userKey }
-        val master = state.masterOfficers.find { it.canonicalKey == userKey }
+        val initialUserRecords = state.progressRecords.filter { it.userKey == userKey }
+        var master = state.masterOfficers.find { it.canonicalKey == userKey }
+
+        // Secondary fallback to link master officer if userKey differed
+        if (master == null && initialUserRecords.isNotEmpty()) {
+            val sample = initialUserRecords.first()
+            val sPno = sample.pno.trim()
+            val sUserId = sample.userId.trim().lowercase()
+            val sEmail = sample.email.trim().lowercase()
+            val sPhone = sample.phone.trim()
+            val sP10 = if (sPhone.length >= 10) sPhone.takeLast(10) else sPhone
+            val sName = sample.fullName.trim().lowercase().filterNot { it.isWhitespace() }
+
+            master = state.masterOfficers.firstOrNull { m ->
+                val mPno = m.pno.trim()
+                val mUserId = m.id.trim().lowercase()
+                val mEmail = m.email.trim().lowercase()
+                val mPhone = m.phone.trim()
+                val mP10 = if (mPhone.length >= 10) mPhone.takeLast(10) else mPhone
+                val mName = m.name.trim().lowercase().filterNot { it.isWhitespace() }
+
+                (sPno.isNotEmpty() && mPno.isNotEmpty() && sPno == mPno) ||
+                (sUserId.isNotEmpty() && mUserId.isNotEmpty() && sUserId == mUserId) ||
+                (sEmail.isNotEmpty() && mEmail.isNotEmpty() && sEmail == mEmail) ||
+                (sP10.isNotEmpty() && mP10.isNotEmpty() && sP10 == mP10) ||
+                (sName.isNotEmpty() && mName.isNotEmpty() && sName == mName)
+            }
+        }
+
+        // If clicked from master list (e.g. Completion Matrix) and initialUserRecords was empty, search by secondary fields
+        val allUserRecords = if (initialUserRecords.isEmpty() && master != null) {
+            val mPno = master.pno.trim()
+            val mUserId = master.id.trim().lowercase()
+            val mEmail = master.email.trim().lowercase()
+            val mPhone = master.phone.trim()
+            val mP10 = if (mPhone.length >= 10) mPhone.takeLast(10) else mPhone
+            val mName = master.name.trim().lowercase().filterNot { it.isWhitespace() }
+
+            state.progressRecords.filter { r ->
+                val rPno = r.pno.trim()
+                val rUserId = r.userId.trim().lowercase()
+                val rEmail = r.email.trim().lowercase()
+                val rPhone = r.phone.trim()
+                val rP10 = if (rPhone.length >= 10) rPhone.takeLast(10) else rPhone
+                val rName = r.fullName.trim().lowercase().filterNot { it.isWhitespace() }
+
+                (mPno.isNotEmpty() && rPno.isNotEmpty() && mPno == rPno) ||
+                (mUserId.isNotEmpty() && rUserId.isNotEmpty() && mUserId == rUserId) ||
+                (mEmail.isNotEmpty() && rEmail.isNotEmpty() && mEmail == rEmail) ||
+                (mP10.isNotEmpty() && rP10.isNotEmpty() && mP10 == rP10) ||
+                (mName.isNotEmpty() && rName.isNotEmpty() && mName == rName)
+            }
+        } else {
+            initialUserRecords
+        }
 
         val activeRecord = if (focusCourseName.isNotEmpty()) {
             allUserRecords.find { it.courseName == focusCourseName } ?: allUserRecords.firstOrNull()
@@ -1121,6 +1526,26 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isTopOfficersExportDialogOpen = open) }
     }
 
+    fun openCoursesExportDialog(open: Boolean) {
+        _uiState.update { it.copy(isCoursesExportDialogOpen = open) }
+    }
+
+    fun openCoursesVerticalModal(open: Boolean) {
+        _uiState.update { it.copy(isCoursesVerticalModalOpen = open) }
+    }
+
+    fun exportCoursesInfographicImage(
+        context: Context,
+        courses: List<CourseStat>,
+        totalEmployees: Int
+    ): String {
+        return ExcelExporter.exportCoursesInfographicImage(
+            context = context,
+            courses = courses,
+            totalEmployees = totalEmployees
+        )
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }
@@ -1138,20 +1563,19 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         selectedCourses: Set<String>
     ): Int {
         if (selectedCourses.isEmpty()) return 0
-        val targetCourseLower = selectedCourses.map { it.lowercase().trim() }.toSet()
-        val neededCount = targetCourseLower.size
-        val userCompletedTargetCourses = HashMap<String, MutableSet<String>>()
+        val targetCourseLower = HashSet<String>(selectedCourses.size)
+        for (c in selectedCourses) {
+            val t = c.lowercase().trim()
+            if (t.isNotEmpty()) targetCourseLower.add(t)
+        }
+        val distinctOfficers = HashSet<String>()
         for (i in 0 until progress.size) {
             val r = progress[i]
-            val cLower = r.courseName.lowercase().trim()
-            if (targetCourseLower.contains(cLower)) {
-                val isComp = r.status.equals("completed", true) || r.progressPct >= 100f
-                if (isComp) {
-                    userCompletedTargetCourses.getOrPut(r.userKey) { HashSet() }.add(cLower)
-                }
+            if (targetCourseLower.contains(r.courseName.lowercase().trim())) {
+                distinctOfficers.add(r.userKey)
             }
         }
-        return userCompletedTargetCourses.values.count { it.size >= neededCount }
+        return distinctOfficers.size
     }
 
     private fun computeSelectedPostingsOfficersCount(
@@ -1160,15 +1584,33 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         selectedPostings: Set<String>
     ): Int {
         if (selectedPostings.isEmpty()) return 0
-        return if (masters.isNotEmpty()) {
-            masters.distinctBy { it.canonicalKey }.count { selectedPostings.contains(it.posting) }
-        } else {
-            progress.distinctBy { it.userKey }.count { selectedPostings.contains(it.posting) }
+        val targetPostingsLower = HashSet<String>(selectedPostings.size)
+        for (p in selectedPostings) {
+            val t = p.lowercase().trim()
+            if (t.isNotEmpty()) targetPostingsLower.add(t)
         }
+        val distinctOfficers = HashSet<String>()
+        if (masters.isNotEmpty()) {
+            for (i in 0 until masters.size) {
+                val m = masters[i]
+                if (targetPostingsLower.contains(m.posting.lowercase().trim())) {
+                    distinctOfficers.add(m.canonicalKey)
+                }
+            }
+        } else {
+            for (i in 0 until progress.size) {
+                val r = progress[i]
+                if (targetPostingsLower.contains(r.posting.lowercase().trim())) {
+                    distinctOfficers.add(r.userKey)
+                }
+            }
+        }
+        return distinctOfficers.size
     }
 
     private fun recomputeFilteredData() {
-        viewModelScope.launch(Dispatchers.Default) {
+        filterJob?.cancel()
+        filterJob = viewModelScope.launch(Dispatchers.Default) {
             val state = _uiState.value
             val (metrics, sortedStandard, matrix) = calculateFilteredAndMatrix(
                 progress = state.progressRecords,
@@ -1187,11 +1629,210 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             val completedOfficersCount = computeSelectedCoursesCompletedCount(state.progressRecords, state.selectedCourses)
             val postingsOfficersCount = computeSelectedPostingsOfficersCount(state.masterOfficers, state.progressRecords, state.selectedPostings)
 
+            val hasPowerSlicersFilter = state.selectedCourses.isNotEmpty() ||
+                    state.selectedPostings.isNotEmpty() ||
+                    state.activeStatusTiles.isNotEmpty()
+
+            val activeTopLearners = if (hasPowerSlicersFilter && (state.allTopLearners.isNotEmpty() || sortedStandard.isNotEmpty() || state.progressRecords.isNotEmpty())) {
+                val isSelectedCourseFilter = state.selectedCourses.isNotEmpty()
+                val targetCourseLowerSet = state.selectedCourses.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+                val targetPostingsLowerSet = state.selectedPostings.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+                val filteredOfficerUserKeys = sortedStandard.map { it.userKey }.filter { it.isNotBlank() }.distinct()
+                val existingLearnersByKey = state.allTopLearners.associateBy { it.key }
+
+                // Pre-index progress records by userKey for selected courses in O(P) single pass (prevents quadratic phone lag)
+                val progressByOfficerKey = HashMap<String, MutableList<TrainingRecord>>()
+                if (isSelectedCourseFilter) {
+                    for (i in 0 until state.progressRecords.size) {
+                        val r = state.progressRecords[i]
+                        if (targetCourseLowerSet.contains(r.courseName.lowercase().trim())) {
+                            progressByOfficerKey.getOrPut(r.userKey) { ArrayList(2) }.add(r)
+                        }
+                    }
+                }
+
+                // Pre-index assessments for selected courses in O(A) single pass (prevents quadratic phone lag)
+                val assessmentsByPno = HashMap<String, MutableList<UserAssessmentRecord>>()
+                val assessmentsByUserId = HashMap<String, MutableList<UserAssessmentRecord>>()
+                val assessmentsByPhone = HashMap<String, MutableList<UserAssessmentRecord>>()
+                val assessmentsByName = HashMap<String, MutableList<UserAssessmentRecord>>()
+                if (isSelectedCourseFilter && state.assessmentRecords.isNotEmpty()) {
+                    for (i in 0 until state.assessmentRecords.size) {
+                        val a = state.assessmentRecords[i]
+                        val aCourseLower = a.courseName.lowercase().trim()
+                        val aAssessLower = a.assessmentName.lowercase().trim()
+                        val isCourseMatch = targetCourseLowerSet.contains(aCourseLower) ||
+                                targetCourseLowerSet.contains(aAssessLower) ||
+                                (targetCourseLowerSet.size <= 5 && targetCourseLowerSet.any { sel -> (aCourseLower.isNotEmpty() && (aCourseLower.contains(sel) || sel.contains(aCourseLower))) ||
+                                        (aAssessLower.isNotEmpty() && (aAssessLower.contains(sel) || sel.contains(aAssessLower))) })
+
+                        if (isCourseMatch) {
+                            val aPno = a.pno.trim()
+                            if (aPno.isNotEmpty()) assessmentsByPno.getOrPut(aPno) { ArrayList(2) }.add(a)
+                            val aUserId = a.userId.trim()
+                            if (aUserId.isNotEmpty()) assessmentsByUserId.getOrPut(aUserId.lowercase()) { ArrayList(2) }.add(a)
+                            val aPhone = a.phone.trim()
+                            if (aPhone.isNotEmpty()) {
+                                val p10 = if (aPhone.length >= 10) aPhone.takeLast(10) else aPhone
+                                assessmentsByPhone.getOrPut(p10) { ArrayList(2) }.add(a)
+                            }
+                            val aNameLower = a.fullName.trim().lowercase()
+                            if (aNameLower.isNotEmpty()) assessmentsByName.getOrPut(aNameLower) { ArrayList(2) }.add(a)
+                        }
+                    }
+                }
+
+                // Pre-index sample records, masters, and status matching counts to eliminate quadratic O(N*M) scans on tile filtering
+                val sampleRecByOfficer = HashMap<String, TrainingRecord>(filteredOfficerUserKeys.size)
+                for (i in 0 until sortedStandard.size) {
+                    val r = sortedStandard[i]
+                    if (!sampleRecByOfficer.containsKey(r.userKey)) {
+                        sampleRecByOfficer[r.userKey] = r
+                    }
+                }
+
+                val masterByCanonicalKey = HashMap<String, MasterOfficer>(state.masterOfficers.size)
+                for (i in 0 until state.masterOfficers.size) {
+                    val m = state.masterOfficers[i]
+                    if (!masterByCanonicalKey.containsKey(m.canonicalKey)) {
+                        masterByCanonicalKey[m.canonicalKey] = m
+                    }
+                }
+
+                val statusCountsByOfficer = if (state.activeStatusTiles.isNotEmpty() && !state.activeStatusTiles.contains("Completed")) {
+                    val counts = HashMap<String, Int>(filteredOfficerUserKeys.size)
+                    for (i in 0 until sortedStandard.size) {
+                        val k = sortedStandard[i].userKey
+                        counts[k] = (counts[k] ?: 0) + 1
+                    }
+                    counts
+                } else null
+
+                val mappedLearners = filteredOfficerUserKeys.mapNotNull { uKey ->
+                    val sampleRec = sampleRecByOfficer[uKey]
+                    val matchingMaster = masterByCanonicalKey[uKey]
+                    val sampleUserId = sampleRec?.userId?.trim() ?: ""
+                    val masterUserId = matchingMaster?.id?.trim() ?: ""
+                    val officerUserId = if (sampleUserId.isNotEmpty()) sampleUserId else masterUserId
+
+                    val baseLearner = existingLearnersByKey[uKey]?.let {
+                        if (it.userId.isEmpty() && officerUserId.isNotEmpty()) it.copy(userId = officerUserId) else it
+                    } ?: LearnerStat(
+                        key = uKey,
+                        name = matchingMaster?.name ?: sampleRec?.fullName ?: "Officer",
+                        designation = matchingMaster?.designation ?: sampleRec?.designation ?: "—",
+                        posting = matchingMaster?.posting?.ifEmpty { sampleRec?.posting ?: "" } ?: sampleRec?.posting ?: "",
+                        pno = (matchingMaster?.pno ?: sampleRec?.pno ?: "").trim(),
+                        phone = (matchingMaster?.phone ?: sampleRec?.phone ?: "").trim(),
+                        userId = officerUserId,
+                        completedCount = 0
+                    )
+
+                    val actualPosting = matchingMaster?.posting?.ifEmpty { sampleRec?.posting ?: baseLearner.posting }
+                        ?: sampleRec?.posting ?: baseLearner.posting
+
+                    if (targetPostingsLowerSet.isNotEmpty() && actualPosting.lowercase().trim() !in targetPostingsLowerSet) {
+                        return@mapNotNull null
+                    }
+
+                    if (isSelectedCourseFilter) {
+                        // O(1) Instant Lookup of officer records in selected courses
+                        val officerRecords = progressByOfficerKey[baseLearner.key] ?: emptyList()
+                        val completedInSelected = officerRecords.count {
+                            it.status.equals("completed", true) || it.progressPct >= 100f
+                        }
+
+                        // O(1) Instant Lookup of officer assessments in selected courses
+                        val officerPno = baseLearner.pno.trim()
+                        val officerUserIdNorm = baseLearner.userId.trim().lowercase()
+                        val officerPhone = baseLearner.phone.trim()
+                        val phone10 = if (officerPhone.length >= 10) officerPhone.takeLast(10) else officerPhone
+
+                        val matchedSelectedAssessments = LinkedHashSet<UserAssessmentRecord>()
+                        if (officerPno.isNotEmpty()) {
+                            assessmentsByPno[officerPno]?.let { matchedSelectedAssessments.addAll(it) }
+                        }
+                        if (officerUserIdNorm.isNotEmpty()) {
+                            assessmentsByUserId[officerUserIdNorm]?.let { matchedSelectedAssessments.addAll(it) }
+                        }
+                        if (phone10.isNotEmpty()) {
+                            assessmentsByPhone[phone10]?.let { matchedSelectedAssessments.addAll(it) }
+                        }
+                        if (baseLearner.name.isNotBlank()) {
+                            assessmentsByName[baseLearner.name.trim().lowercase()]?.let { matchedSelectedAssessments.addAll(it) }
+                        }
+
+                        var passedCount = 0
+                        var failedCount = 0
+                        var totalScore = 0.0
+                        val distinctAssessments = matchedSelectedAssessments.distinctBy {
+                            "${it.courseName.lowercase().trim()}:::${it.assessmentName.lowercase().trim()}"
+                        }
+                        for (a in distinctAssessments) {
+                            val p = a.pass.trim().lowercase()
+                            if (p in listOf("yes", "pass", "passed", "true", "1", "y")) passedCount++
+                            else if (p in listOf("no", "fail", "failed", "false", "0", "n")) failedCount++
+                            totalScore += a.latestPercentage
+                        }
+                        val totalAssessed = passedCount + failedCount
+                        val passRate = if (totalAssessed > 0) ((passedCount.toFloat() / totalAssessed) * 100).toInt() else 0
+                        val avgScore = if (distinctAssessments.isNotEmpty()) (totalScore / distinctAssessments.size).toFloat() else 0f
+                        val perfScore = (completedInSelected * 10f) + (passedCount * 15f) - (failedCount * 5f) + (avgScore * 0.2f)
+
+                        baseLearner.copy(
+                            posting = actualPosting,
+                            completedCount = completedInSelected,
+                            passedCount = passedCount,
+                            failedCount = failedCount,
+                            passRate = passRate,
+                            avgScore = if (avgScore.isNaN()) 0f else avgScore,
+                            performanceScore = perfScore
+                        )
+                    } else {
+                        // Reflect status tiles filter (e.g. In-Progress, Not Started) with O(1) pre-computed count
+                        if (state.activeStatusTiles.isNotEmpty() && !state.activeStatusTiles.contains("Completed")) {
+                            val statusMatchingCount = statusCountsByOfficer?.get(uKey) ?: 0
+                            baseLearner.copy(
+                                posting = actualPosting,
+                                completedCount = if (statusMatchingCount > 0) statusMatchingCount else baseLearner.completedCount
+                            )
+                        } else {
+                            baseLearner.copy(posting = actualPosting)
+                        }
+                    }
+                }
+
+                // Re-rank officers based on performance in selected course(s) / filtered scope
+                val distinctMappedLearners = mappedLearners.distinctBy { getCanonicalLearnerKey(it) }
+                if (isSelectedCourseFilter) {
+                    distinctMappedLearners.sortedWith(
+                        compareByDescending<LearnerStat> { it.completedCount }
+                            .thenByDescending { it.passedCount }
+                            .thenByDescending { it.avgScore }
+                            .thenByDescending { it.passRate }
+                            .thenByDescending { it.performanceScore }
+                            .thenBy { it.name }
+                    )
+                } else {
+                    distinctMappedLearners.sortedWith(
+                        compareByDescending<LearnerStat> { it.completedCount }
+                            .thenByDescending { it.passedCount }
+                            .thenByDescending { it.avgScore }
+                            .thenByDescending { it.passRate }
+                            .thenByDescending { it.performanceScore }
+                            .thenBy { it.name }
+                    )
+                }
+            } else {
+                state.allTopLearners
+            }
+
             _uiState.update {
                 it.copy(
                     kpiMetrics = metrics,
                     filteredStandardRecords = sortedStandard,
                     matrixRows = matrix,
+                    topLearners = activeTopLearners,
                     selectedCoursesCompletedOfficersCount = completedOfficersCount,
                     selectedPostingsOfficersCount = postingsOfficersCount
                 )
@@ -1212,16 +1853,36 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         matrixSortColumn: SortColumn,
         matrixSortOrder: SortOrder
     ): Triple<KpiMetrics, List<TrainingRecord>, List<MatrixOfficerRow>> {
-        var rows = progress
+        val profileStatusByOfficerKey = HashMap<String, String>()
+        for (i in 0 until masters.size) {
+            val prof = masters[i].profileStatus
+            if (prof.isNotEmpty()) profileStatusByOfficerKey[masters[i].canonicalKey] = prof
+        }
+        for (i in 0 until progress.size) {
+            val prof = progress[i].profileStatus
+            if (prof.isNotEmpty() && !profileStatusByOfficerKey.containsKey(progress[i].userKey)) {
+                profileStatusByOfficerKey[progress[i].userKey] = prof
+            }
+        }
+
+        var rows = if (profileStatusByOfficerKey.isNotEmpty()) {
+            progress.map { r ->
+                if (r.profileStatus.isEmpty() && profileStatusByOfficerKey.containsKey(r.userKey)) {
+                    r.copy(profileStatus = profileStatusByOfficerKey[r.userKey] ?: "")
+                } else r
+            }
+        } else progress
 
         // 1. Course Filter
         if (selectedCourses.isNotEmpty()) {
-            rows = rows.filter { selectedCourses.contains(it.courseName) }
+            val selectedCoursesLower = selectedCourses.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+            rows = rows.filter { selectedCoursesLower.contains(it.courseName.lowercase().trim()) }
         }
 
         // 2. Posting Filter
         if (selectedPostings.isNotEmpty()) {
-            rows = rows.filter { selectedPostings.contains(it.posting) }
+            val selectedPostingsLower = selectedPostings.map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+            rows = rows.filter { selectedPostingsLower.contains(it.posting.lowercase().trim()) }
         }
 
         // 3. Compute Live Metrics
@@ -1292,6 +1953,32 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             duplicateOfficers.size
         }
 
+        // Profile Status computation: Count Verified & Not-Verified
+        var verCount = 0
+        var notVerCount = 0
+        if (masters.isNotEmpty()) {
+            val inScopeMasters = if (selectedPostings.isNotEmpty()) {
+                masters.filter { selectedPostings.contains(it.posting) }.distinctBy { it.canonicalKey }
+            } else {
+                masters.distinctBy { it.canonicalKey }
+            }
+            for (i in 0 until inScopeMasters.size) {
+                val prof = (inScopeMasters[i].profileStatus.ifEmpty { profileStatusByOfficerKey[inScopeMasters[i].canonicalKey] ?: "" }).uppercase().trim()
+                if (prof == "VERIFIED") verCount++
+                else if (prof.contains("NOT-VERIFIED") || prof.contains("NOT_VERIFIED") || prof.contains("NOT VERIFIED") || prof.contains("UNVERIFIED") || prof.contains("UN-VERIFIED") || prof.contains("NON-VERIFIED") || prof == "NO" || prof == "FALSE") notVerCount++
+            }
+        } else {
+            val distinctUsers = rows.distinctBy { it.userKey }
+            for (i in 0 until distinctUsers.size) {
+                val prof = distinctUsers[i].profileStatus.uppercase().trim()
+                if (prof == "VERIFIED") verCount++
+                else if (prof.contains("NOT-VERIFIED") || prof.contains("NOT_VERIFIED") || prof.contains("NOT VERIFIED") || prof.contains("UNVERIFIED") || prof.contains("UN-VERIFIED") || prof.contains("NON-VERIFIED") || prof == "NO" || prof == "FALSE") notVerCount++
+            }
+        }
+        val totalProfilesInScope = if (masters.isNotEmpty()) totalMasterInScope else rows.distinctBy { it.userKey }.size.coerceAtLeast(1)
+        val verPct = if (totalProfilesInScope > 0) ((verCount.toFloat() / totalProfilesInScope) * 100).toInt() else 0
+        val notVerPct = if (totalProfilesInScope > 0) ((notVerCount.toFloat() / totalProfilesInScope) * 100).toInt() else 0
+
         val metrics = KpiMetrics(
             totalEnrolled = totalEnrolled,
             completed = compCount,
@@ -1304,14 +1991,28 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             notEnrolledPct = notEnrolledPct,
             duplicates = duplicateInScope,
             duplicatesPct = if (masters.isNotEmpty()) ((duplicateInScope.toFloat() / masters.size) * 100).toInt() else 0,
-            totalMasterOfficers = totalMasterInScope
+            totalMasterOfficers = totalMasterInScope,
+            verified = verCount,
+            verifiedPct = verPct,
+            notVerified = notVerCount,
+            notVerifiedPct = notVerPct
         )
 
         // 4. Multi-Tile Status Filtering
         var finalRows = rows
         if (activeStatusTiles.isNotEmpty()) {
             val active = activeStatusTiles
+            val hasProfileFilter = active.contains("Verified") || active.contains("Not-Verified")
+            val hasStatusFilter = active.any { it != "Verified" && it != "Not-Verified" }
             val synthesized = ArrayList<TrainingRecord>()
+
+            fun matchesProfileFilter(profRaw: String): Boolean {
+                if (!hasProfileFilter) return true
+                val p = profRaw.uppercase().trim()
+                val isVer = p == "VERIFIED"
+                val isNotVer = p.contains("NOT-VERIFIED") || p.contains("NOT_VERIFIED") || p.contains("NOT VERIFIED") || p.contains("UNVERIFIED") || p.contains("UN-VERIFIED") || p.contains("NON-VERIFIED") || p == "NO" || p == "FALSE"
+                return (active.contains("Verified") && isVer) || (active.contains("Not-Verified") && isNotVer)
+            }
 
             if (active.contains("Not Enrolled")) {
                 val enrolledKeys = HashSet<String>(rows.size)
@@ -1320,6 +2021,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     .filter { if (selectedPostings.isNotEmpty()) selectedPostings.contains(it.posting) else true }
                     .filter { !enrolledKeys.contains(it.canonicalKey) }
                     .forEach { m ->
+                        val mProf = m.profileStatus.ifEmpty { profileStatusByOfficerKey[m.canonicalKey] ?: "" }
                         synthesized.add(
                             TrainingRecord(
                                 id = "SYN_NOT_ENR_${m.id}",
@@ -1332,7 +2034,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                                 email = m.email,
                                 courseName = if (selectedCourses.isNotEmpty()) selectedCourses.joinToString(", ") else "Not Enrolled (0 Course)",
                                 progressPct = 0f,
-                                status = "Not Enrolled"
+                                status = "Not Enrolled",
+                                profileStatus = mProf
                             )
                         )
                     }
@@ -1342,6 +2045,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 duplicateOfficers
                     .filter { if (selectedPostings.isNotEmpty()) selectedPostings.contains(it.posting) else true }
                     .forEach { m ->
+                        val mProf = m.profileStatus.ifEmpty { profileStatusByOfficerKey[m.canonicalKey] ?: "" }
                         synthesized.add(
                             TrainingRecord(
                                 id = "SYN_DUP_${m.id}",
@@ -1355,7 +2059,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                                 courseName = "Master Duplicate Entry",
                                 progressPct = 0f,
                                 status = "Duplicate User",
-                                duplicateReason = "Duplicate PNO/Phone registered in master"
+                                duplicateReason = "Duplicate PNO/Phone registered in master",
+                                profileStatus = mProf
                             )
                         )
                     }
@@ -1364,14 +2069,19 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             val standardFiltered = rows.filter { r ->
                 val st = r.status.lowercase().trim()
                 val pct = r.progressPct
-                if (active.contains("Total Enrolled")) true
+                val matchesStatus = if (!hasStatusFilter) true
+                else if (active.contains("Total Enrolled")) true
                 else if (active.contains("Completed") && (st == "completed" || pct >= 100f)) true
                 else if (active.contains("In-Progress") && (st == "in-progress" || (pct > 0f && pct < 100f))) true
                 else if (active.contains("Not Started") && (st == "not started" || pct == 0f)) true
                 else false
+
+                matchesStatus && matchesProfileFilter(r.profileStatus)
             }
 
-            finalRows = standardFiltered + synthesized
+            val filteredSynthesized = synthesized.filter { matchesProfileFilter(it.profileStatus) }
+
+            finalRows = standardFiltered + filteredSynthesized
         }
 
         // 5. Universal Search
@@ -1454,13 +2164,33 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-        // Single flat map for user records restricted only to selected courses
+        // Flat map for user records restricted only to selected courses, with multi-level indices for non-PNO officers
         val recordsByUserCourse = HashMap<String, TrainingRecord>(progressRecords.size.coerceAtMost(32768))
+        val recordsByUserIdCourse = HashMap<String, TrainingRecord>()
+        val recordsByEmailCourse = HashMap<String, TrainingRecord>()
+        val recordsByPhoneCourse = HashMap<String, TrainingRecord>()
+        val recordsByNameCourse = HashMap<String, TrainingRecord>()
+
         for (i in 0 until progressRecords.size) {
             val r = progressRecords[i]
             val cLower = r.courseName.lowercase().trim()
             if (targetCourseLowerSet.contains(cLower)) {
                 recordsByUserCourse["${r.userKey}:::$cLower"] = r
+
+                val uId = r.userId.trim().lowercase()
+                if (uId.isNotEmpty()) recordsByUserIdCourse["$uId:::$cLower"] = r
+
+                val em = r.email.trim().lowercase()
+                if (em.isNotEmpty()) recordsByEmailCourse["$em:::$cLower"] = r
+
+                val ph = r.phone.trim()
+                if (ph.isNotEmpty()) {
+                    val p10 = if (ph.length >= 10) ph.takeLast(10) else ph
+                    recordsByPhoneCourse["$p10:::$cLower"] = r
+                }
+
+                val nm = r.fullName.trim().lowercase().filterNot { it.isWhitespace() }
+                if (nm.isNotEmpty()) recordsByNameCourse["$nm:::$cLower"] = r
             }
         }
 
@@ -1470,9 +2200,23 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             val courseMap = HashMap<String, CourseProgressState>(coursesList.size)
             var completedCount = 0
 
+            val offUserId = officer.id.trim().lowercase()
+            val offEmail = officer.email.trim().lowercase()
+            val offPhone = officer.phone.trim()
+            val offP10 = if (offPhone.length >= 10) offPhone.takeLast(10) else offPhone
+            val offNameNorm = officer.name.trim().lowercase().filterNot { it.isWhitespace() }
+
             for (j in 0 until coursesList.size) {
                 val cName = coursesList[j]
-                val rec = recordsByUserCourse["${officer.canonicalKey}:::${cName.lowercase().trim()}"]
+                val cLower = cName.lowercase().trim()
+
+                // Multi-level lookup: Primary key -> User ID -> Email -> Phone -> Name
+                val rec = recordsByUserCourse["${officer.canonicalKey}:::$cLower"]
+                    ?: (if (offUserId.isNotEmpty()) recordsByUserIdCourse["$offUserId:::$cLower"] else null)
+                    ?: (if (offEmail.isNotEmpty()) recordsByEmailCourse["$offEmail:::$cLower"] else null)
+                    ?: (if (offP10.isNotEmpty()) recordsByPhoneCourse["$offP10:::$cLower"] else null)
+                    ?: (if (offNameNorm.isNotEmpty()) recordsByNameCourse["$offNameNorm:::$cLower"] else null)
+
                 if (rec != null) {
                     val isComp = rec.status.equals("completed", true) || rec.progressPct >= 100f
                     if (isComp) completedCount++
@@ -1505,7 +2249,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     courseMap = courseMap,
                     completedCount = completedCount,
                     totalCourses = coursesList.size,
-                    scoreRatio = if (coursesList.isNotEmpty()) completedCount.toFloat() / coursesList.size else 0f
+                    scoreRatio = if (coursesList.isNotEmpty()) completedCount.toFloat() / coursesList.size else 0f,
+                    profileStatus = officer.profileStatus.ifEmpty { recordsByUserCourse.values.find { it.userKey == officer.canonicalKey }?.profileStatus ?: "" }
                 )
             )
         }
@@ -1518,27 +2263,43 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                 duplicateOfficers.map { it.canonicalKey }.toSet()
             } else emptySet()
 
+            val hasProfileFilter = activeStatusTiles.contains("Verified") || activeStatusTiles.contains("Not-Verified")
+            val hasStatusFilter = activeStatusTiles.any { it != "Verified" && it != "Not-Verified" }
+
             filtered = filtered.filter { officer ->
-                var matches = false
-                if (activeStatusTiles.contains("Total Enrolled") && officer.courseMap.values.any { it.status != "Not Enrolled" }) {
-                    matches = true
+                val matchesStatus = if (!hasStatusFilter) true
+                else {
+                    var matches = false
+                    if (activeStatusTiles.contains("Total Enrolled") && officer.courseMap.values.any { it.status != "Not Enrolled" }) {
+                        matches = true
+                    }
+                    if (activeStatusTiles.contains("Completed") && officer.courseMap.values.any { it.completed || it.status.equals("completed", true) || it.progressPct >= 100f }) {
+                        matches = true
+                    }
+                    if (activeStatusTiles.contains("In-Progress") && officer.courseMap.values.any { it.status.equals("in-progress", true) || (it.progressPct > 0f && it.progressPct < 100f) }) {
+                        matches = true
+                    }
+                    if (activeStatusTiles.contains("Not Started") && officer.courseMap.values.any { it.status.equals("not started", true) || (it.status != "Not Enrolled" && it.progressPct == 0f) }) {
+                        matches = true
+                    }
+                    if (activeStatusTiles.contains("Not Enrolled") && officer.courseMap.values.all { it.status == "Not Enrolled" }) {
+                        matches = true
+                    }
+                    if (activeStatusTiles.contains("Duplicate") && duplicateKeys.contains(officer.key)) {
+                        matches = true
+                    }
+                    matches
                 }
-                if (activeStatusTiles.contains("Completed") && officer.courseMap.values.any { it.completed || it.status.equals("completed", true) || it.progressPct >= 100f }) {
-                    matches = true
+
+                val matchesProfile = if (!hasProfileFilter) true
+                else {
+                    val p = officer.profileStatus.uppercase().trim()
+                    val isVer = p == "VERIFIED"
+                    val isNotVer = p.contains("NOT-VERIFIED") || p.contains("NOT_VERIFIED") || p.contains("NOT VERIFIED") || p.contains("UNVERIFIED") || p.contains("UN-VERIFIED") || p.contains("NON-VERIFIED") || p == "NO" || p == "FALSE"
+                    (activeStatusTiles.contains("Verified") && isVer) || (activeStatusTiles.contains("Not-Verified") && isNotVer)
                 }
-                if (activeStatusTiles.contains("In-Progress") && officer.courseMap.values.any { it.status.equals("in-progress", true) || (it.progressPct > 0f && it.progressPct < 100f) }) {
-                    matches = true
-                }
-                if (activeStatusTiles.contains("Not Started") && officer.courseMap.values.any { it.status.equals("not started", true) || (it.status != "Not Enrolled" && it.progressPct == 0f) }) {
-                    matches = true
-                }
-                if (activeStatusTiles.contains("Not Enrolled") && officer.courseMap.values.all { it.status == "Not Enrolled" }) {
-                    matches = true
-                }
-                if (activeStatusTiles.contains("Duplicate") && duplicateKeys.contains(officer.key)) {
-                    matches = true
-                }
-                matches
+
+                matchesStatus && matchesProfile
             }
         }
         if (matrixSearchQuery.isNotBlank()) {

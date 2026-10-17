@@ -51,6 +51,7 @@ object SampleData {
             val posting = postingsList[i % postingsList.size]
             val desig = designations[i % designations.size]
             val phone = "987654${1000 + i}"
+            val profStatus = if (i % 5 == 0) "NOT-VERIFIED" else "VERIFIED"
             officers.add(
                 MasterOfficer(
                     id = "M_$i",
@@ -62,7 +63,8 @@ object SampleData {
                     phone = phone,
                     email = "${name.lowercase().replace(" ", ".")}@uppolice.gov.in",
                     registrationDate = "2023-11-${10 + (i % 15)}",
-                    karmaPoints = "${120 + i * 45}"
+                    karmaPoints = "${120 + i * 45}",
+                    profileStatus = profStatus
                 )
             )
         }
@@ -79,7 +81,8 @@ object SampleData {
                 phone = officers[1].phone,
                 email = officers[1].email,
                 registrationDate = "2024-01-05",
-                karmaPoints = "150"
+                karmaPoints = "150",
+                profileStatus = officers[1].profileStatus
             )
         )
         officers.add(
@@ -93,7 +96,8 @@ object SampleData {
                 phone = officers[4].phone,
                 email = officers[4].email,
                 registrationDate = "2024-02-12",
-                karmaPoints = "90"
+                karmaPoints = "90",
+                profileStatus = officers[4].profileStatus
             )
         )
 
@@ -142,7 +146,8 @@ object SampleData {
                         batchName = "Batch-${(officerIdx % 3) + 1}",
                         certificateGenerated = if (status == "Completed") "Yes" else "No",
                         certificateId = if (status == "Completed") "UP-CERT-${10000 + recId}" else "—",
-                        userId = officer.id
+                        userId = officer.id,
+                        profileStatus = officer.profileStatus
                     )
                 )
             }
@@ -182,7 +187,8 @@ object SampleData {
                     retakes = if (isPass) 1 else 2,
                     mdoName = "Uttar Pradesh Police, District Basti",
                     department = "UTTAR PRADESH",
-                    reportDate = "2026-09-28 3:38:35 AM"
+                    reportDate = "2026-09-28 3:38:35 AM",
+                    profileStatus = m.profileStatus
                 )
             )
         }

@@ -658,14 +658,21 @@ fun DashboardScreen(
                     SummaryWidgetsRow(
                         courseStats = state.courseStats,
                         topLearners = state.topLearners,
+                        selectedCourses = state.selectedCourses,
                         onCourseClick = { cName ->
                             viewModel.toggleCourseFilter(cName)
                         },
                         onLearnerClick = { userKey ->
                             viewModel.openOfficerModal(userKey)
                         },
+                        onExportCourses = {
+                            viewModel.openCoursesExportDialog(true)
+                        },
                         onExportTopLearners = {
                             viewModel.openTopOfficersExportDialog(true)
+                        },
+                        onHeadingClick = {
+                            viewModel.openCoursesVerticalModal(true)
                         }
                     )
                 }
@@ -858,34 +865,103 @@ fun DashboardScreen(
 
         // EXPORT TOP ACTIVE OFFICERS DIALOG (CUSTOM COUNT SELECTION)
         if (state.isTopOfficersExportDialogOpen) {
+            val hasFilters = state.selectedCourses.isNotEmpty() || state.selectedPostings.isNotEmpty() || state.activeStatusTiles.isNotEmpty()
             ExportTopOfficersDialog(
                 topLearners = state.topLearners,
-                onExport = { count, format, criteria, includePosting, includeExams, includePassRate, includeAvgScore ->
+                allLearners = state.allTopLearners,
+                isFilterActive = hasFilters,
+                onExport = { count, format, criteria, includePosting, includeExams, includePassRate, includeAvgScore, includePno, customLearners ->
                     viewModel.openTopOfficersExportDialog(false)
-                    val msg = if (format == TopOfficersExportFormat.INFOGRAPHIC_PDF) {
-                        viewModel.exportTopLearnersToPdf(
+                    if (format == TopOfficersExportFormat.INFOGRAPHIC_PDF) {
+                        viewModel.exportTopLearnersToPdfAsync(
                             context = context,
                             limit = count,
                             criteria = criteria,
                             includePosting = includePosting,
                             includeExams = includeExams,
                             includePassRate = includePassRate,
-                            includeAvgScore = includeAvgScore
+                            includeAvgScore = includeAvgScore,
+                            includePno = includePno,
+                            customLearners = customLearners
                         )
                     } else {
-                        viewModel.exportTopLearnersToXlsx(
+                        viewModel.exportTopLearnersToXlsxAsync(
                             context = context,
                             limit = count,
                             criteria = criteria,
                             includePosting = includePosting,
                             includeExams = includeExams,
                             includePassRate = includePassRate,
-                            includeAvgScore = includeAvgScore
+                            includeAvgScore = includeAvgScore,
+                            includePno = includePno,
+                            customLearners = customLearners
+                        )
+                    }
+                },
+                onDismiss = { viewModel.openTopOfficersExportDialog(false) }
+            )
+        }
+
+        // EXPORT COURSES BY ENROLLMENT DIALOG
+        if (state.isCoursesExportDialogOpen) {
+            val totalOfficersCount = if (state.masterOfficers.isNotEmpty()) state.masterOfficers.size
+            else if (state.kpiMetrics.totalMasterOfficers > 0) state.kpiMetrics.totalMasterOfficers
+            else state.topLearners.size
+
+            ExportCoursesDialog(
+                courses = state.courseStats,
+                totalEmployees = totalOfficersCount,
+                preSelectedCourseNames = state.selectedCourses,
+                onExport = { count, format, criteria, includeBreakdown, includeExams, separateExamSections, selectedColumns, specificCourses ->
+                    viewModel.openCoursesExportDialog(false)
+                    val msg = if (format == CoursesExportFormat.INFOGRAPHIC_PDF) {
+                        viewModel.exportCoursesToPdf(
+                            context = context,
+                            limit = count,
+                            criteria = criteria,
+                            includeBreakdown = includeBreakdown,
+                            includeExams = includeExams,
+                            separateExamSections = separateExamSections,
+                            columns = selectedColumns,
+                            totalEmployees = totalOfficersCount,
+                            customCourses = specificCourses
+                        )
+                    } else {
+                        viewModel.exportCoursesToXlsx(
+                            context = context,
+                            limit = count,
+                            criteria = criteria,
+                            includeBreakdown = includeBreakdown,
+                            includeExams = includeExams,
+                            columns = selectedColumns,
+                            totalEmployees = totalOfficersCount,
+                            customCourses = specificCourses
                         )
                     }
                     viewModel.setStatusMessage(msg)
                 },
-                onDismiss = { viewModel.openTopOfficersExportDialog(false) }
+                onDismiss = { viewModel.openCoursesExportDialog(false) }
+            )
+        }
+
+        // COURSES VERTICAL INFOGRAPHIC DIALOG (Tapped from Heading)
+        if (state.isCoursesVerticalModalOpen) {
+            val totalOfficersCount = if (state.masterOfficers.isNotEmpty()) state.masterOfficers.distinctBy { it.canonicalKey }.size
+            else state.topLearners.size
+
+            com.example.ui.dialogs.CoursesVerticalInfographicDialog(
+                courses = state.courseStats,
+                totalEmployees = totalOfficersCount,
+                preSelectedCourseNames = state.selectedCourses,
+                onExportImage = { selectedList ->
+                    val msg = viewModel.exportCoursesInfographicImage(
+                        context = context,
+                        courses = selectedList,
+                        totalEmployees = totalOfficersCount
+                    )
+                    viewModel.setStatusMessage(msg)
+                },
+                onDismiss = { viewModel.openCoursesVerticalModal(false) }
             )
         }
 
@@ -959,6 +1035,7 @@ fun DashboardScreen(
                 masterOfficer = state.selectedOfficerMaster,
                 timeline = state.selectedOfficerTimeline,
                 assessmentRecords = state.assessmentRecords,
+                selectedCoursesFilter = state.selectedCourses,
                 onDismiss = { viewModel.closeOfficerModal() }
             )
         }

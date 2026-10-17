@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -53,6 +54,39 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private fun isAssessmentPassed(a: UserAssessmentRecord): Boolean {
+    val p = a.pass.trim().lowercase()
+    if (p in listOf("yes", "pass", "passed", "true", "1", "y")) return true
+    if (p in listOf("no", "fail", "failed", "false", "0", "n")) return false
+    if (a.cutoffPercentage > 0) return a.latestPercentage >= a.cutoffPercentage
+    return a.latestPercentage >= 50.0 || a.latestPercentage >= 100.0
+}
+
+private fun wrapOfficerCourseName(name: String, maxChars: Int = 46): Pair<String, String?> {
+    val clean = name.trim()
+    if (clean.length <= maxChars) return Pair(clean, null)
+    val words = clean.split(" ")
+    val line1 = StringBuilder()
+    var splitIndex = 0
+    for (i in words.indices) {
+        val word = words[i]
+        if (line1.isEmpty() || line1.length + 1 + word.length <= maxChars) {
+            if (line1.isNotEmpty()) line1.append(" ")
+            line1.append(word)
+            splitIndex = i + 1
+        } else {
+            break
+        }
+    }
+    val line2Words = words.subList(splitIndex, words.size)
+    if (line2Words.isEmpty()) {
+        return Pair(clean.take(maxChars), clean.substring(maxChars).take(maxChars))
+    }
+    val line2Raw = line2Words.joinToString(" ")
+    val line2 = if (line2Raw.length > maxChars) line2Raw.take(maxChars - 3) + "..." else line2Raw
+    return Pair(line1.toString(), line2)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun OfficerDetailsDialog(
@@ -61,6 +95,7 @@ fun OfficerDetailsDialog(
     masterOfficer: MasterOfficer?,
     timeline: List<TimelineMonth>,
     assessmentRecords: List<UserAssessmentRecord> = emptyList(),
+    selectedCoursesFilter: Set<String> = emptySet(),
     onDismiss: () -> Unit
 ) {
     if (record == null && masterOfficer == null) return
@@ -74,6 +109,7 @@ fun OfficerDetailsDialog(
     val officerPno = masterOfficer?.pno ?: record?.pno ?: ""
     val officerPhone = masterOfficer?.phone ?: record?.phone ?: ""
     val officerEmail = masterOfficer?.email ?: record?.email ?: ""
+    val officerProfileStatus = masterOfficer?.profileStatus?.ifEmpty { record?.profileStatus ?: "" } ?: record?.profileStatus ?: ""
 
     // Initially collapsed so opening dialog is instantaneous with zero data lag
     var expandedCourseName by remember { mutableStateOf<String?>(null) }
@@ -82,7 +118,7 @@ fun OfficerDetailsDialog(
     var selectedTileFilter by remember { mutableStateOf<String?>(null) }
 
     // Pre-filter this officer's assessment records ONCE on open, avoiding linear scans during list rendering
-    val officerAssessments = remember(officerPno, officerPhone, officerEmail, officerName, masterOfficer?.id, record?.userId, assessmentRecords) {
+    val officerAssessments = remember(officerPno, officerPhone, officerEmail, masterOfficer?.id, record?.userId, assessmentRecords, officerName) {
         if (assessmentRecords.isEmpty()) emptyList()
         else {
             val pnoTrim = officerPno.trim()
@@ -91,7 +127,7 @@ fun OfficerDetailsDialog(
             val idMaster = masterOfficer?.id?.trim()?.lowercase() ?: ""
             val idRecord = record?.userId?.trim()?.lowercase() ?: ""
             val emailTrim = officerEmail.trim().lowercase()
-            val nameTrim = officerName.trim().lowercase()
+            val nameNorm = officerName.trim().lowercase().filterNot { it.isWhitespace() }
 
             assessmentRecords.filter { a ->
                 val aPno = a.pno.trim()
@@ -99,13 +135,13 @@ fun OfficerDetailsDialog(
                 val aPhone10 = if (aPhone.length >= 10) aPhone.takeLast(10) else aPhone
                 val aUserId = a.userId.trim().lowercase()
                 val aEmail = a.email.trim().lowercase()
-                val aName = a.fullName.trim().lowercase()
+                val aNameNorm = a.fullName.trim().lowercase().filterNot { it.isWhitespace() }
 
                 val pnoMatch = pnoTrim.isNotEmpty() && aPno.isNotEmpty() && (pnoTrim == aPno || pnoTrim.endsWith(aPno) || aPno.endsWith(pnoTrim))
                 val phoneMatch = phone10.isNotEmpty() && aPhone10.isNotEmpty() && (phone10 == aPhone10)
                 val idMatch = (idMaster.isNotEmpty() && idMaster == aUserId) || (idRecord.isNotEmpty() && idRecord == aUserId)
                 val emailMatch = emailTrim.isNotEmpty() && emailTrim == aEmail
-                val nameMatch = nameTrim.isNotEmpty() && nameTrim == aName
+                val nameMatch = nameNorm.isNotEmpty() && aNameNorm.isNotEmpty() && (nameNorm == aNameNorm || (nameNorm.length >= 4 && (nameNorm.contains(aNameNorm) || aNameNorm.contains(nameNorm))))
 
                 pnoMatch || phoneMatch || idMatch || emailMatch || nameMatch
             }
@@ -174,6 +210,110 @@ fun OfficerDetailsDialog(
         }
     }
 
+    val effectiveBaseRecords = remember(allRecords, selectedCoursesFilter) {
+        if (selectedCoursesFilter.isEmpty()) {
+            allRecords
+        } else {
+            val filterLower = selectedCoursesFilter.map { it.trim().lowercase() }.toSet()
+            allRecords.filter { r ->
+                val cTrim = r.courseName.trim().lowercase()
+                filterLower.contains(cTrim) || filterLower.any { sel -> cTrim.contains(sel) || sel.contains(cTrim) }
+            }
+        }
+    }
+
+    val effectiveAssessments = remember(officerAssessments, selectedCoursesFilter) {
+        if (selectedCoursesFilter.isEmpty()) {
+            officerAssessments
+        } else {
+            val filterLower = selectedCoursesFilter.map { it.trim().lowercase() }.toSet()
+            officerAssessments.filter { a ->
+                val cTrim = a.courseName.trim().lowercase()
+                val aTrim = a.assessmentName.trim().lowercase()
+                filterLower.contains(cTrim) || filterLower.contains(aTrim) ||
+                        filterLower.any { sel -> (cTrim.isNotEmpty() && (cTrim.contains(sel) || sel.contains(cTrim))) ||
+                                (aTrim.isNotEmpty() && (aTrim.contains(sel) || sel.contains(aTrim))) }
+            }
+        }
+    }
+
+    val sortedAllRecords = remember(effectiveBaseRecords) {
+        effectiveBaseRecords.sortedWith(
+            compareByDescending<TrainingRecord> {
+                val d = if (it.completedOn.isNotBlank() && it.completedOn != "—") it.completedOn else it.enrolledOn
+                d
+            }.thenByDescending { it.progressPct }
+        )
+    }
+
+    val filteredCourses = remember(sortedAllRecords, selectedTileFilter, effectiveAssessments) {
+        when (selectedTileFilter?.lowercase()) {
+            "completed" -> sortedAllRecords.filter { it.status.equals("completed", true) || it.progressPct >= 100f }
+            "in progress" -> sortedAllRecords.filter { it.progressPct > 0f && it.progressPct < 100f && !it.status.equals("completed", true) }
+            "not started" -> sortedAllRecords.filter { it.progressPct == 0f || it.status.equals("not started", true) }
+            "passed" -> {
+                val matchedAssessments = HashSet<UserAssessmentRecord>()
+                val fromRecords = sortedAllRecords.filter { r ->
+                    val a = findAssessmentForCourse(r.courseName)
+                    if (a != null) {
+                        matchedAssessments.add(a)
+                        isAssessmentPassed(a)
+                    } else false
+                }
+                val extraPassed = effectiveAssessments
+                    .filter { isAssessmentPassed(it) && !matchedAssessments.contains(it) }
+                    .map { a ->
+                        TrainingRecord(
+                            id = a.userId.ifEmpty { a.pno },
+                            userKey = a.pno,
+                            fullName = a.fullName,
+                            designation = officerDesig,
+                            posting = officerPosting,
+                            pno = a.pno,
+                            phone = a.phone,
+                            courseName = if (a.courseName.isNotBlank()) a.courseName else a.assessmentName,
+                            status = "Completed",
+                            progressPct = 100f,
+                            enrolledOn = a.lastAttemptedDate,
+                            completedOn = a.lastAttemptedDate
+                        )
+                    }
+                fromRecords + extraPassed
+            }
+            "failed" -> {
+                val matchedAssessments = HashSet<UserAssessmentRecord>()
+                val fromRecords = sortedAllRecords.filter { r ->
+                    val a = findAssessmentForCourse(r.courseName)
+                    if (a != null) {
+                        matchedAssessments.add(a)
+                        !isAssessmentPassed(a)
+                    } else false
+                }
+                val extraFailed = effectiveAssessments
+                    .filter { !isAssessmentPassed(it) && !matchedAssessments.contains(it) }
+                    .map { a ->
+                        TrainingRecord(
+                            id = a.userId.ifEmpty { a.pno },
+                            userKey = a.pno,
+                            fullName = a.fullName,
+                            designation = officerDesig,
+                            posting = officerPosting,
+                            pno = a.pno,
+                            phone = a.phone,
+                            courseName = if (a.courseName.isNotBlank()) a.courseName else a.assessmentName,
+                            status = "Failed Exam",
+                            progressPct = a.latestPercentage,
+                            enrolledOn = a.lastAttemptedDate,
+                            completedOn = a.lastAttemptedDate
+                        )
+                    }
+                fromRecords + extraFailed
+            }
+            "enrolled" -> sortedAllRecords
+            else -> sortedAllRecords
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -227,14 +367,31 @@ fun OfficerDetailsDialog(
                                 fontSize = 11.sp,
                                 color = GovSky100
                             )
-                            if (officerPno.isNotEmpty()) {
-                                Text(
-                                    text = "PNO: $officerPno",
-                                    fontSize = 11.sp,
-                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF67E8F9)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (officerPno.isNotEmpty()) {
+                                    Text(
+                                        text = "PNO: $officerPno",
+                                        fontSize = 11.sp,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF67E8F9)
+                                    )
+                                }
+                                if (officerProfileStatus.isNotEmpty()) {
+                                    val isVer = officerProfileStatus.equals("VERIFIED", true)
+                                    Surface(
+                                        color = if (isVer) Color(0xFF059669) else Color(0xFFBE123C),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVer) "VERIFIED" else "NOT-VERIFIED",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -445,89 +602,12 @@ fun OfficerDetailsDialog(
 
                     // TAB 0: Training & Profile (Rendered on top when selectedTab == 0)
                     if (selectedTab == 0) {
-                        val totalEnrolled = allRecords.size
-                        val totalCompleted = allRecords.count { it.status.equals("completed", true) || it.progressPct >= 100f }
-                        val totalInProgress = allRecords.count { it.progressPct > 0f && it.progressPct < 100f && !it.status.equals("completed", true) }
-                        val totalNotStarted = allRecords.count { it.progressPct == 0f || it.status.equals("not started", true) }
-                        val totalPassed = officerAssessments.count { it.pass.equals("yes", true) }
-                        val totalFailed = officerAssessments.count { it.pass.equals("no", true) }
-
-                        val sortedAllRecords = remember(allRecords) {
-                            allRecords.sortedWith(
-                                compareByDescending<TrainingRecord> {
-                                    val d = if (it.completedOn.isNotBlank() && it.completedOn != "—") it.completedOn else it.enrolledOn
-                                    d
-                                }.thenByDescending { it.progressPct }
-                            )
-                        }
-
-                        val filteredCourses = remember(sortedAllRecords, selectedTileFilter, officerAssessments) {
-                            when (selectedTileFilter?.lowercase()) {
-                                "completed" -> sortedAllRecords.filter { it.status.equals("completed", true) || it.progressPct >= 100f }
-                                "in progress" -> sortedAllRecords.filter { it.progressPct > 0f && it.progressPct < 100f && !it.status.equals("completed", true) }
-                                "not started" -> sortedAllRecords.filter { it.progressPct == 0f || it.status.equals("not started", true) }
-                                "passed" -> {
-                                    val matchedAssessments = HashSet<UserAssessmentRecord>()
-                                    val fromRecords = sortedAllRecords.filter { r ->
-                                        val a = findAssessmentForCourse(r.courseName)
-                                        if (a != null) {
-                                            matchedAssessments.add(a)
-                                            a.pass.equals("yes", true)
-                                        } else false
-                                    }
-                                    val extraPassed = officerAssessments
-                                        .filter { it.pass.equals("yes", true) && !matchedAssessments.contains(it) }
-                                        .map { a ->
-                                            TrainingRecord(
-                                                id = a.userId.ifEmpty { a.pno },
-                                                userKey = a.pno,
-                                                fullName = a.fullName,
-                                                designation = officerDesig,
-                                                posting = officerPosting,
-                                                pno = a.pno,
-                                                phone = a.phone,
-                                                courseName = if (a.courseName.isNotBlank()) a.courseName else a.assessmentName,
-                                                status = "Completed",
-                                                progressPct = 100f,
-                                                enrolledOn = a.lastAttemptedDate,
-                                                completedOn = a.lastAttemptedDate
-                                            )
-                                        }
-                                    fromRecords + extraPassed
-                                }
-                                "failed" -> {
-                                    val matchedAssessments = HashSet<UserAssessmentRecord>()
-                                    val fromRecords = sortedAllRecords.filter { r ->
-                                        val a = findAssessmentForCourse(r.courseName)
-                                        if (a != null) {
-                                            matchedAssessments.add(a)
-                                            a.pass.equals("no", true)
-                                        } else false
-                                    }
-                                    val extraFailed = officerAssessments
-                                        .filter { it.pass.equals("no", true) && !matchedAssessments.contains(it) }
-                                        .map { a ->
-                                            TrainingRecord(
-                                                id = a.userId.ifEmpty { a.pno },
-                                                userKey = a.pno,
-                                                fullName = a.fullName,
-                                                designation = officerDesig,
-                                                posting = officerPosting,
-                                                pno = a.pno,
-                                                phone = a.phone,
-                                                courseName = if (a.courseName.isNotBlank()) a.courseName else a.assessmentName,
-                                                status = "Failed Exam",
-                                                progressPct = a.latestPercentage,
-                                                enrolledOn = a.lastAttemptedDate,
-                                                completedOn = a.lastAttemptedDate
-                                            )
-                                        }
-                                    fromRecords + extraFailed
-                                }
-                                "enrolled" -> sortedAllRecords
-                                else -> sortedAllRecords
-                            }
-                        }
+                        val totalEnrolled = effectiveBaseRecords.size
+                        val totalCompleted = effectiveBaseRecords.count { it.status.equals("completed", true) || it.progressPct >= 100f }
+                        val totalInProgress = effectiveBaseRecords.count { it.progressPct > 0f && it.progressPct < 100f && !it.status.equals("completed", true) }
+                        val totalNotStarted = effectiveBaseRecords.count { it.progressPct == 0f || it.status.equals("not started", true) }
+                        val totalPassed = effectiveAssessments.count { isAssessmentPassed(it) }
+                        val totalFailed = effectiveAssessments.count { !isAssessmentPassed(it) }
 
                         LazyColumn(
                             modifier = Modifier
@@ -537,71 +617,99 @@ fun OfficerDetailsDialog(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // SECTION 0: Officer Learning Overview Tiles (Interactive Filters)
+                            // SECTION 0: Officer Learning Overview Tiles (Rich Colorful Gradients matching Home Screen)
                             item {
                                 val overviewMetrics = listOf(
-                                    Triple("Enrolled", totalEnrolled.toString(), Triple(GovSky50, GovSky100, GovSky700)),
-                                    Triple("Completed", totalCompleted.toString(), Triple(Color(0xFFF0FDF4), Color(0xFFBBF7D0), Color(0xFF15803D))),
-                                    Triple("Passed", totalPassed.toString(), Triple(Color(0xFFECFDF5), Color(0xFFA7F3D0), Color(0xFF047857))),
-                                    Triple("Failed", totalFailed.toString(), Triple(Color(0xFFFEF2F2), Color(0xFFFECACA), Color(0xFFB91C1C))),
-                                    Triple("In Progress", totalInProgress.toString(), Triple(Color(0xFFFFFBEB), Color(0xFFFDE68A), Color(0xFFB45309))),
-                                    Triple("Not Started", totalNotStarted.toString(), Triple(Color(0xFFF8FAFC), Color(0xFFE2E8F0), Color(0xFF475569)))
+                                    Triple("Enrolled", totalEnrolled.toString(), listOf(Color(0xFF4F46E5), Color(0xFF2563EB)) to Icons.Default.Book),
+                                    Triple("Completed", totalCompleted.toString(), listOf(Color(0xFF059669), Color(0xFF10B981)) to Icons.Default.CheckCircle),
+                                    Triple("Passed", totalPassed.toString(), listOf(Color(0xFF0D9488), Color(0xFF14B8A6)) to Icons.Default.Verified),
+                                    Triple("Failed", totalFailed.toString(), listOf(Color(0xFFE11D48), Color(0xFFF43F5E)) to Icons.Default.Cancel),
+                                    Triple("In Progress", totalInProgress.toString(), listOf(Color(0xFF0284C7), Color(0xFF0EA5E9)) to Icons.Default.Schedule),
+                                    Triple("Not Started", totalNotStarted.toString(), listOf(Color(0xFFD97706), Color(0xFFF59E0B)) to Icons.Default.HourglassEmpty)
                                 )
 
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     for (row in overviewMetrics.chunked(3)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            row.forEach { (label, value, colors) ->
-                                                val (bgColor, borderColor, textColor) = colors
+                                            row.forEach { (label, value, meta) ->
+                                                val (gradientColors, icon) = meta
                                                 val isSelected = selectedTileFilter.equals(label, ignoreCase = true)
                                                 Surface(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .height(68.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
                                                         .clickable {
                                                             selectedTileFilter = if (isSelected) null else label
                                                             isAllCoursesExpanded = true
                                                             selectedTimelinePeriod = null
                                                         },
-                                                    color = if (isSelected) textColor.copy(alpha = 0.12f) else bgColor,
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(10.dp),
                                                     border = androidx.compose.foundation.BorderStroke(
-                                                        if (isSelected) 2.dp else 1.dp,
-                                                        if (isSelected) textColor else borderColor
-                                                    )
+                                                        if (isSelected) 2.5.dp else 0.5.dp,
+                                                        if (isSelected) Color.White else Color.White.copy(alpha = 0.35f)
+                                                    ),
+                                                    shadowElevation = if (isSelected) 4.dp else 1.dp
                                                 ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(Brush.horizontalGradient(gradientColors))
+                                                            .padding(horizontal = 7.dp, vertical = 6.dp)
                                                     ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        Column(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            verticalArrangement = Arrangement.SpaceBetween
                                                         ) {
-                                                            Text(
-                                                                text = value,
-                                                                fontSize = 15.sp,
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                color = textColor
-                                                            )
-                                                            if (isSelected) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = value,
+                                                                    fontSize = 16.sp,
+                                                                    fontWeight = FontWeight.Black,
+                                                                    color = Color.White
+                                                                )
                                                                 Box(
                                                                     modifier = Modifier
-                                                                        .size(6.dp)
-                                                                        .background(textColor, CircleShape)
+                                                                        .size(20.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color.White.copy(alpha = 0.22f)),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = icon,
+                                                                        contentDescription = null,
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(12.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = label,
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                                                    color = Color.White,
+                                                                    maxLines = 1
                                                                 )
+                                                                if (isSelected) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(5.dp)
+                                                                            .background(Color.White, CircleShape)
+                                                                    )
+                                                                }
                                                             }
                                                         }
-                                                        Text(
-                                                            text = label,
-                                                            fontSize = 9.sp,
-                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                            color = if (isSelected) textColor else Slate600,
-                                                            maxLines = 1
-                                                        )
                                                     }
                                                 }
                                             }
@@ -835,150 +943,6 @@ fun OfficerDetailsDialog(
                             }
                         }
 
-                        // SECTION 2: Active Selected Course Track Card
-                        if (record != null) {
-                            item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = GovSky50,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, GovSky100)
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "ACTIVE COURSE TRACK",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = GovSky600
-                                            )
-                                            Surface(
-                                                color = if (record.progressPct >= 100f) StatusCompletedBg else GovSky100,
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = record.status,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (record.progressPct >= 100f) StatusCompleted else GovSky600,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(6.dp))
-
-                                        Text(
-                                            text = record.courseName,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Slate900
-                                        )
-
-                                        Spacer(modifier = Modifier.height(8.dp))
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Progress:", fontSize = 11.sp, color = Slate600)
-                                            Text("${record.progressPct.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        LinearProgressIndicator(
-                                            progress = { (record.progressPct / 100f).coerceIn(0f, 1f) },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(8.dp)
-                                                .clip(CircleShape),
-                                            color = if (record.progressPct >= 100f) StatusCompleted else GovSky600,
-                                            trackColor = Slate200
-                                        )
-
-                                        Spacer(modifier = Modifier.height(8.dp))
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Batch: ${record.batchName}", fontSize = 10.sp, color = Slate600)
-                                            Text("Enrolled: ${record.enrolledOn}", fontSize = 10.sp, color = Slate600)
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Completed: ${record.completedOn}", fontSize = 10.sp, color = Slate600)
-                                            Text("Certificate: ${record.certificateId}", fontSize = 10.sp, color = Slate600)
-                                        }
-
-                                        val activeAssessment = findAssessmentForCourse(record.courseName)
-                                        if (activeAssessment != null) {
-                                            Spacer(modifier = Modifier.height(10.dp))
-                                            HorizontalDivider(color = GovSky100)
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            val isExamExpanded = expandedCourseName == record.courseName
-                                            Surface(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        expandedCourseName = if (isExamExpanded) null else record.courseName
-                                                    },
-                                                color = if (isExamExpanded) GovSky100 else Slate100,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isExamExpanded) GovSky500 else Slate200)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Icon(Icons.Default.AssignmentTurnedIn, contentDescription = null, tint = GovSky600, modifier = Modifier.size(16.dp))
-                                                        Text(
-                                                            text = "Examination & Assessment Report",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Slate800
-                                                        )
-                                                    }
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        val isPass = activeAssessment.pass.equals("Yes", ignoreCase = true)
-                                                        Surface(
-                                                            color = if (isPass) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
-                                                            shape = RoundedCornerShape(4.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = if (isPass) "PASS (${activeAssessment.latestPercentage.toInt()}%)" else "FAIL (${activeAssessment.latestPercentage.toInt()}%)",
-                                                                fontSize = 9.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (isPass) Color(0xFF15803D) else Color(0xFFB91C1C),
-                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                        Icon(
-                                                            imageVector = if (isExamExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                            contentDescription = null,
-                                                            tint = GovSky600,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (isExamExpanded) {
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                AssessmentReportDetailsView(activeAssessment)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         // SECTION 3: Courses List (Collapsible, Filtered or All, Latest First)
                         item {
                             Surface(
@@ -1000,9 +964,11 @@ fun OfficerDetailsDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Default.School, contentDescription = null, tint = GovSky600, modifier = Modifier.size(16.dp))
                                         val title = if (selectedTileFilter != null) {
-                                            "Courses: $selectedTileFilter (${filteredCourses.size})"
+                                            if (selectedCoursesFilter.isNotEmpty()) "Courses: $selectedTileFilter • Selected (${filteredCourses.size})"
+                                            else "Courses: $selectedTileFilter (${filteredCourses.size})"
                                         } else {
-                                            "All Enrolled Courses (${sortedAllRecords.size})"
+                                            if (selectedCoursesFilter.isNotEmpty()) "Selected Courses (${sortedAllRecords.size})"
+                                            else "All Enrolled Courses (${sortedAllRecords.size})"
                                         }
                                         Text(
                                             text = title,
@@ -1095,19 +1061,49 @@ fun OfficerDetailsDialog(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    Text(r.courseName, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                                    val dateText = if (r.completedOn.isNotBlank() && r.completedOn != "—") "Completed: ${r.completedOn}" else "Enrolled: ${r.enrolledOn}"
-                                                    Text(dateText, fontSize = 9.sp, color = Slate500)
+                                                    Text(
+                                                        text = r.courseName,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Slate900,
+                                                        softWrap = true
+                                                    )
+                                                    Spacer(modifier = Modifier.height(3.dp))
+                                                    val isComp = r.completedOn.isNotBlank() && r.completedOn != "—"
+                                                    val dateLabel = if (isComp) "Completed: ${r.completedOn}" else "Enrolled: ${r.enrolledOn}"
+                                                    Text(
+                                                        text = dateLabel,
+                                                        fontSize = 9.sp,
+                                                        color = if (isComp) Color(0xFF047857) else Slate500,
+                                                        fontWeight = if (isComp) FontWeight.Medium else FontWeight.Normal,
+                                                        softWrap = true
+                                                    )
                                                 }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
-                                                    Text("${r.progressPct.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
+                                                    Text(
+                                                        text = "${r.progressPct.toInt()}%",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Slate700
+                                                    )
                                                     val badgeBg = if (r.progressPct >= 100f) StatusCompletedBg else GovSky100
                                                     val badgeColor = if (r.progressPct >= 100f) StatusCompleted else GovSky600
-                                                    Surface(color = badgeBg, shape = RoundedCornerShape(4.dp)) {
-                                                        Text(r.status, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = badgeColor, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                                                    Surface(
+                                                        color = badgeBg,
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = r.status,
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = badgeColor,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                                            maxLines = 1
+                                                        )
                                                     }
                                                     Icon(
                                                         imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -1306,7 +1302,9 @@ fun OfficerDetailsDialog(
                             Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
-                        // 4. Download Full Profile as PDF Button
+                        // 4. Download Profile as PDF Button (honors active tile filter if selected, and slicer filter)
+                        val exportRecords = if (selectedTileFilter != null) filteredCourses else effectiveBaseRecords
+                        val pdfBtnLabel = if (selectedTileFilter != null) "PDF (${filteredCourses.size})" else if (selectedCoursesFilter.isNotEmpty()) "PDF (${effectiveBaseRecords.size})" else "PDF"
                         Button(
                             onClick = {
                                 exportOfficerProfilePdf(
@@ -1317,24 +1315,26 @@ fun OfficerDetailsDialog(
                                     pno = officerPno,
                                     phone = officerPhone,
                                     email = officerEmail,
-                                    records = allRecords,
+                                    records = exportRecords,
                                     karmaPoints = masterOfficer?.karmaPoints ?: "—",
-                                    assessments = officerAssessments
+                                    assessments = effectiveAssessments,
+                                    selectedTileFilter = selectedTileFilter,
+                                    selectedCoursesCount = if (selectedCoursesFilter.isNotEmpty()) selectedCoursesFilter.size else null
                                 )
                             },
                             modifier = Modifier
-                                .weight(1.15f)
+                                .weight(1.25f)
                                 .height(42.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = GovNavy900,
+                                containerColor = if (selectedTileFilter != null) Color(0xFFE11D48) else GovNavy900,
                                 contentColor = Color.White
                             ),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "Export PDF", modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(pdfBtnLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -1357,7 +1357,9 @@ fun exportOfficerProfilePdf(
     email: String,
     records: List<TrainingRecord>,
     karmaPoints: String,
-    assessments: List<UserAssessmentRecord> = emptyList()
+    assessments: List<UserAssessmentRecord> = emptyList(),
+    selectedTileFilter: String? = null,
+    selectedCoursesCount: Int? = null
 ) {
     try {
         val pdfDoc = android.graphics.pdf.PdfDocument()
@@ -1381,18 +1383,64 @@ fun exportOfficerProfilePdf(
         }
         val textPaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(30, 41, 59)
-            textSize = 9.5f
+            textSize = 9.0f
             isAntiAlias = true
         }
         val boldPaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(15, 23, 42)
-            textSize = 9.5f
+            textSize = 9.0f
             isFakeBoldText = true
             isAntiAlias = true
         }
         val linePaint = android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(226, 232, 240)
             strokeWidth = 1f
+        }
+
+        // Dedicated immutable table paints to prevent color bleeding
+        val tableHeaderPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(15, 23, 42)
+            textSize = 8.0f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        val cellTextDark = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(30, 41, 59)
+            textSize = 7.8f
+            isAntiAlias = true
+        }
+        val cellBoldDark = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(15, 23, 42)
+            textSize = 8.0f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        val cellDateMuted = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(100, 116, 139)
+            textSize = 7.0f
+            isAntiAlias = true
+        }
+        val passResultPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(5, 150, 105)
+            textSize = 8.0f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        val failResultPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(225, 29, 72)
+            textSize = 8.0f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        val passDetailPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(4, 120, 87)
+            textSize = 7.5f
+            isAntiAlias = true
+        }
+        val failDetailPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(185, 28, 28)
+            textSize = 7.5f
+            isAntiAlias = true
         }
 
         // Draw top header banner
@@ -1447,8 +1495,8 @@ fun exportOfficerProfilePdf(
         val pdfCompleted = records.count { it.status.equals("completed", true) || it.progressPct >= 100f }
         val pdfInProgress = records.count { it.progressPct > 0f && it.progressPct < 100f && !it.status.equals("completed", true) }
         val pdfNotStarted = records.count { it.progressPct == 0f || it.status.equals("not started", true) }
-        val pdfPassed = assessments.count { it.pass.equals("yes", true) }
-        val pdfFailed = assessments.count { it.pass.equals("no", true) }
+        val pdfPassed = assessments.count { isAssessmentPassed(it) }
+        val pdfFailed = assessments.count { !isAssessmentPassed(it) }
 
         val tiles = listOf(
             Triple("Enrolled", pdfEnrolled.toString(), Triple(android.graphics.Color.rgb(240, 249, 255), android.graphics.Color.rgb(186, 230, 253), android.graphics.Color.rgb(3, 105, 161))),
@@ -1467,8 +1515,15 @@ fun exportOfficerProfilePdf(
             val tLeft = 30f + tIdx * (tileWidth + 5f)
             val tRight = tLeft + tileWidth
 
-            val tBgPaint = android.graphics.Paint().apply { color = bgColor }
-            val tBorderPaint = android.graphics.Paint().apply { color = borderColor; strokeWidth = 1f; style = android.graphics.Paint.Style.STROKE }
+            val isTileActive = selectedTileFilter.equals(label, ignoreCase = true)
+            val tBgPaint = android.graphics.Paint().apply {
+                color = if (isTileActive) android.graphics.Color.rgb(254, 240, 138) else bgColor
+            }
+            val tBorderPaint = android.graphics.Paint().apply {
+                color = if (isTileActive) android.graphics.Color.rgb(202, 138, 4) else borderColor
+                strokeWidth = if (isTileActive) 2f else 1f
+                style = android.graphics.Paint.Style.STROKE
+            }
             val tValPaint = android.graphics.Paint().apply { color = textColor; textSize = 11f; isFakeBoldText = true; isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER }
             val tLblPaint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(71, 85, 105); textSize = 7f; isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER }
 
@@ -1481,7 +1536,7 @@ fun exportOfficerProfilePdf(
 
         y += tileHeight + 14f
 
-        // 2. Section Title and Sorted Records (Latest First)
+        // 2. Section Title and Sorted Records (Filtered by selected tile if clicked, Latest First)
         val sortedRecords = records.sortedWith(
             compareByDescending<TrainingRecord> {
                 val d = if (it.completedOn.isNotBlank() && it.completedOn != "—") it.completedOn else it.enrolledOn
@@ -1489,18 +1544,26 @@ fun exportOfficerProfilePdf(
             }.thenByDescending { it.progressPct }
         )
 
-        canvas.drawText("Course Enrolments & Examination Performance Record (${sortedRecords.size})", 30f, y, titlePaint.apply { textSize = 11.5f })
+        val sectionTitle = if (selectedTileFilter != null) {
+            val filterNote = if (selectedCoursesCount != null) " • Filter: $selectedTileFilter (Selected $selectedCoursesCount Courses)" else " • Filter: $selectedTileFilter"
+            "Course Performance Record$filterNote (${sortedRecords.size})"
+        } else if (selectedCoursesCount != null) {
+            "Course Performance Record • Filter: Selected $selectedCoursesCount Courses (${sortedRecords.size})"
+        } else {
+            "Course Enrolments & Examination Performance Record (${sortedRecords.size})"
+        }
+        canvas.drawText(sectionTitle, 30f, y, titlePaint.apply { textSize = 11.5f })
         y += 12f
 
         fun drawTableHeader(c: android.graphics.Canvas, currentY: Float) {
             val thBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(241, 245, 249) }
             c.drawRect(30f, currentY, 565f, currentY + 18f, thBg)
-            c.drawText("#", 34f, currentY + 13f, boldPaint.apply { textSize = 8f })
-            c.drawText("Course Name", 48f, currentY + 13f, boldPaint)
-            c.drawText("Status / Date", 238f, currentY + 13f, boldPaint)
-            c.drawText("Prog.", 330f, currentY + 13f, boldPaint)
-            c.drawText("Exam Result", 374f, currentY + 13f, boldPaint)
-            c.drawText("Exam Details / Date", 452f, currentY + 13f, boldPaint)
+            c.drawText("#", 34f, currentY + 13f, tableHeaderPaint)
+            c.drawText("Course Name", 48f, currentY + 13f, tableHeaderPaint)
+            c.drawText("Status & Date", 232f, currentY + 13f, tableHeaderPaint)
+            c.drawText("Prog.", 362f, currentY + 13f, tableHeaderPaint)
+            c.drawText("Exam Result", 402f, currentY + 13f, tableHeaderPaint)
+            c.drawText("Exam Details / Date", 474f, currentY + 13f, tableHeaderPaint)
         }
 
         drawTableHeader(canvas, y)
@@ -1510,7 +1573,25 @@ fun exportOfficerProfilePdf(
         val sdfFoot = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
 
         for (i in sortedRecords.indices) {
-            if (y > 780f) {
+            val r = sortedRecords[i]
+            val courseAssessment = assessments.firstOrNull { a ->
+                val t = r.courseName.trim().lowercase()
+                a.courseName.trim().equals(t, ignoreCase = true) ||
+                a.courseName.lowercase().contains(t) ||
+                t.contains(a.courseName.lowercase()) ||
+                (a.assessmentName.isNotBlank() && (a.assessmentName.lowercase().contains(t) || t.contains(a.assessmentName.lowercase())))
+            }
+
+            val isPass = courseAssessment?.let { isAssessmentPassed(it) }
+            val isFail = isPass == false
+
+            val dateStr = if (r.completedOn != "—" && r.completedOn.isNotBlank()) r.completedOn else r.enrolledOn
+            val hasDate = dateStr.isNotBlank() && dateStr != "—"
+
+            val (cLine1, cLine2) = wrapOfficerCourseName(r.courseName, maxChars = 32)
+            val rowHeight = if (cLine2 != null || hasDate) 23f else 17f
+
+            if (y + rowHeight > 800f) {
                 canvas.drawText("Page $pageNumber • Generated on ${sdfFoot.format(Date())} via IgotTool • UP Police Service Records", 30f, 825f, subPaint.apply { textSize = 8f })
                 pdfDoc.finishPage(page)
 
@@ -1528,43 +1609,61 @@ fun exportOfficerProfilePdf(
                 y += 20f
             }
 
-            val r = sortedRecords[i]
-            val courseAssessment = assessments.firstOrNull { a ->
-                val t = r.courseName.trim().lowercase()
-                a.courseName.trim().equals(t, ignoreCase = true) ||
-                a.courseName.lowercase().contains(t) ||
-                t.contains(a.courseName.lowercase()) ||
-                (a.assessmentName.isNotBlank() && (a.assessmentName.lowercase().contains(t) || t.contains(a.assessmentName.lowercase())))
+            // User's specific rule: If fail -> color entire row soft red (#FEF2F2);
+            // else if pass / completed -> color entire row soft green (#F0FDF4);
+            // else alternate row zebra striping
+            if (isFail) {
+                val failBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(254, 242, 242) } // Soft Red
+                canvas.drawRect(30f, y - 2f, 565f, y + rowHeight - 2f, failBg)
+            } else if (isPass == true || r.status.equals("completed", true) || r.progressPct >= 100f) {
+                val passBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(240, 253, 244) } // Soft Green
+                canvas.drawRect(30f, y - 2f, 565f, y + rowHeight - 2f, passBg)
+            } else if (i % 2 == 1) {
+                val altBg = android.graphics.Paint().apply { color = android.graphics.Color.rgb(248, 250, 252) }
+                canvas.drawRect(30f, y - 2f, 565f, y + rowHeight - 2f, altBg)
             }
 
-            canvas.drawText("${i + 1}", 34f, y + 12f, textPaint.apply { textSize = 8f })
+            canvas.drawText("${i + 1}", 34f, y + 11f, cellTextDark)
 
-            val cName = if (r.courseName.length > 32) r.courseName.take(30) + "..." else r.courseName
-            canvas.drawText(cName, 48f, y + 12f, textPaint)
+            if (cLine2 != null) {
+                canvas.drawText(cLine1, 48f, y + 9.5f, cellBoldDark)
+                canvas.drawText(cLine2, 48f, y + 19f, cellBoldDark)
+            } else {
+                canvas.drawText(cLine1, 48f, y + 11.5f, cellBoldDark)
+            }
 
-            val dateStr = if (r.completedOn != "—" && r.completedOn.isNotBlank()) r.completedOn else r.enrolledOn
-            val statusDateStr = if (dateStr != "—") "${r.status} (${dateStr})" else r.status
-            val truncStatus = if (statusDateStr.length > 18) statusDateStr.take(17) + "…" else statusDateStr
-            canvas.drawText(truncStatus, 238f, y + 12f, textPaint)
+            // Status & Date on 2 lines: eliminates unusable horizontal gap and avoids any date truncation
+            if (hasDate) {
+                canvas.drawText(r.status, 232f, y + 9.5f, cellBoldDark)
+                canvas.drawText(dateStr, 232f, y + 19f, cellDateMuted)
+            } else {
+                canvas.drawText(r.status, 232f, y + 11.5f, cellBoldDark)
+            }
 
-            canvas.drawText("${r.progressPct.toInt()}%", 330f, y + 12f, boldPaint)
+            canvas.drawText("${r.progressPct.toInt()}%", 362f, y + 11.5f, cellBoldDark)
 
             if (courseAssessment != null) {
-                val isPass = courseAssessment.pass.equals("Yes", ignoreCase = true)
-                val passColor = if (isPass) android.graphics.Color.rgb(5, 150, 105) else android.graphics.Color.rgb(225, 29, 72)
-                val passText = if (isPass) "PASS (${courseAssessment.latestPercentage.toInt()}%)" else "FAIL (${courseAssessment.latestPercentage.toInt()}%)"
-                canvas.drawText(passText, 374f, y + 12f, boldPaint.apply { color = passColor })
+                val resPaint = if (isPass == true) passResultPaint else failResultPaint
+                val passText = if (isPass == true) "PASS (${courseAssessment.latestPercentage.toInt()}%)" else "FAIL (${courseAssessment.latestPercentage.toInt()}%)"
+                canvas.drawText(passText, 402f, y + 11.5f, resPaint)
 
                 val correct = (courseAssessment.totalQuestions - courseAssessment.incorrectResponses - courseAssessment.unattemptedQuestions).coerceAtLeast(0)
                 val attemptDate = if (courseAssessment.lastAttemptedDate.length > 10) courseAssessment.lastAttemptedDate.take(10) else courseAssessment.lastAttemptedDate
-                val detailsText = "$correct/${courseAssessment.totalQuestions} • ${attemptDate.ifEmpty { "Done" }}"
-                canvas.drawText(detailsText, 452f, y + 12f, textPaint.apply { color = android.graphics.Color.rgb(30, 41, 59) })
+                val symbol = if (isPass == true) "✓" else "✗"
+                val line1Details = "$symbol $correct/${courseAssessment.totalQuestions} Qs"
+                val detPaint = if (isPass == true) passDetailPaint else failDetailPaint
+                if (attemptDate.isNotEmpty()) {
+                    canvas.drawText(line1Details, 474f, y + 9.5f, detPaint)
+                    canvas.drawText(attemptDate, 474f, y + 19f, cellDateMuted)
+                } else {
+                    canvas.drawText(line1Details, 474f, y + 11.5f, detPaint)
+                }
             } else {
-                canvas.drawText("No Exam", 374f, y + 12f, subPaint.apply { textSize = 8.5f })
-                canvas.drawText("—", 452f, y + 12f, subPaint.apply { textSize = 8.5f })
+                canvas.drawText("No Exam", 402f, y + 11.5f, cellDateMuted)
+                canvas.drawText("—", 474f, y + 11.5f, cellDateMuted)
             }
 
-            y += 17f
+            y += rowHeight
             canvas.drawLine(30f, y - 2f, 565f, y - 2f, linePaint)
         }
 
@@ -1574,7 +1673,8 @@ fun exportOfficerProfilePdf(
         pdfDoc.finishPage(page)
 
         val cleanName = officerName.replace(Regex("[^a-zA-Z0-9_]"), "_")
-        val fileName = "Officer_${cleanName}_Record.pdf"
+        val filterSuffix = if (selectedTileFilter != null) "_${selectedTileFilter.replace(" ", "_")}" else ""
+        val fileName = "Officer_${cleanName}${filterSuffix}_Record.pdf"
         val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         val pdfFile = File(outDir, fileName)
 

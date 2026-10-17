@@ -112,11 +112,9 @@ fun SlicersBottomSheet(
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Courses", fontWeight = FontWeight.SemiBold)
-                            if (selectedCourses.isNotEmpty()) {
-                                Badge(containerColor = GovSky600) {
-                                    val countText = "${selectedCourses.size} ($selectedCoursesOfficersCount)"
-                                    Text(countText, color = Color.White)
-                                }
+                            Badge(containerColor = if (selectedCourses.isNotEmpty()) GovSky600 else Slate400) {
+                                val countText = "${selectedCourses.size}($selectedCoursesOfficersCount)"
+                                Text(countText, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -127,11 +125,9 @@ fun SlicersBottomSheet(
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Posting Places", fontWeight = FontWeight.SemiBold)
-                            if (selectedPostings.isNotEmpty()) {
-                                Badge(containerColor = Color(0xFF4F46E5)) {
-                                    val countText = "${selectedPostings.size} ($selectedPostingsOfficersCount)"
-                                    Text(countText, color = Color.White)
-                                }
+                            Badge(containerColor = if (selectedPostings.isNotEmpty()) Color(0xFF4F46E5) else Slate400) {
+                                val countText = "${selectedPostings.size}($selectedPostingsOfficersCount)"
+                                Text(countText, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -148,7 +144,7 @@ fun SlicersBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Available Courses (${courses.size})",
+                        text = "Available Courses: ${courses.size}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate700
@@ -270,7 +266,7 @@ fun SlicersBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Posting Places (${postings.size})",
+                        text = "Posting Places: ${postings.size}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate700

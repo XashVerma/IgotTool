@@ -435,6 +435,18 @@ object DataPersistenceManager {
         } catch (_: Exception) {}
     }
 
+    private const val KEY_COURSE_EXPORT_COLUMNS = "key_course_export_columns_order"
+
+    fun saveCourseExportColumns(context: Context, columnIds: List<String>) {
+        getPrefs(context).edit().putString(KEY_COURSE_EXPORT_COLUMNS, columnIds.joinToString(",")).apply()
+    }
+
+    fun getCourseExportColumns(context: Context): List<String>? {
+        val s = getPrefs(context).getString(KEY_COURSE_EXPORT_COLUMNS, null) ?: return null
+        if (s.isBlank()) return null
+        return s.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
     private fun escapeJson(s: String): String {
         val sb = StringBuilder(s.length)
         for (i in 0 until s.length) {

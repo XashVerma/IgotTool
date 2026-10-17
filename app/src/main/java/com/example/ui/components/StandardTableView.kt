@@ -130,23 +130,7 @@ fun StandardTableView(
                     maxLines = 1
                 )
 
-                // Direct Excel .xlsx Download Button
-                FilledTonalButton(
-                    onClick = onDownloadXls,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = StatusCompletedBg,
-                        contentColor = StatusCompleted
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(48.dp).testTag("btn_direct_download_xls")
-                ) {
-                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(".xlsx", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
-                // Column Selection Export Button
+                // Column Selection & Export Config Button
                 IconButton(
                     onClick = onOpenExport,
                     modifier = Modifier.size(38.dp).testTag("btn_quick_export_filtered")
@@ -491,7 +475,10 @@ fun OfficerRecordCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (record.pno.isNotEmpty()) {
                             Text(
                                 text = "PNO: ${record.pno}",
@@ -505,6 +492,21 @@ fun OfficerRecordCard(
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (record.profileStatus.isNotEmpty()) {
+                            val isVer = record.profileStatus.equals("VERIFIED", true)
+                            Surface(
+                                color = if (isVer) Color(0xFFDCFCE7) else Color(0xFFFFE4E6),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isVer) "VERIFIED" else "NOT-VERIFIED",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isVer) Color(0xFF15803D) else Color(0xFFBE123C),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

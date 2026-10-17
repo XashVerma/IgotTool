@@ -129,13 +129,14 @@ object CsvParser {
             it.equals("Progress_Percentage", ignoreCase = true)
         }
 
-        val userIdIdx = findColIndex(headers, listOf("User ID", "User_ID", "UserId", "User_Id", "userID"))
+        val userIdIdx = findColIndex(headers, listOf("User ID", "User_ID", "UserId", "User_Id", "userID", "iGOT ID", "iGOT_ID", "iGOT User ID", "iGOT_User_ID", "igotId", "igot_id", "igot_user_id", "User Id", "User_id", "User Unique ID", "Unique ID", "Profile ID", "Profile_ID"))
         val pnoIdx = findColIndex(headers, listOf("Employee Id", "Employee_Id", "empId", "PNO", "pno", "EmployeeId", "Pno", "User_PNO"))
         val phoneIdx = findColIndex(headers, listOf("Phone_Number", "Phone", "Mobile", "mobile", "Contact", "Phone_No", "User_Phone"))
         val nameIdx = findColIndex(headers, listOf("Full_Name", "Full Name", "Name", "User_Name", "Officer_Name", "Officer Name"))
         val desigIdx = findColIndex(headers, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
         val postIdx = findColIndex(headers, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
         val emailIdx = findColIndex(headers, listOf("Email", "email", "Mail", "Email_Address", "E mail", "E-mail"))
+        val profileStatusIdx = findColIndex(headers, listOf("Profile_Status", "Profile Status", "ProfileStatus", "User_Profile_Status", "User Profile Status", "Verification_Status", "Verification Status", "User_Status", "User Status", "Status_Profile", "Profile"))
 
         val repDateIdx = findColIndex(headers, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
         var extractedReportDate = ""
@@ -203,7 +204,8 @@ object CsvParser {
                         retakes = getCell(row, assessRetakesIdx).toIntOrNull() ?: 0,
                         mdoName = pool(getCell(row, assessMdoIdx)),
                         department = pool(getCell(row, assessDeptIdx)),
-                        reportDate = pool(extractedReportDate)
+                        reportDate = pool(extractedReportDate),
+                        profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                     )
                 )
             }
@@ -237,10 +239,11 @@ object CsvParser {
                     if (rd.isNotEmpty()) extractedReportDate = rd
                 }
 
+                val rawUserId = pool(getCell(row, userIdIdx))
                 val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
                 val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
                 val name = getCell(row, nameIdx)
-                val key = generateUserKey(pno, phone, name, lineIndex)
+                val key = generateUserKey(pno, phone, name, lineIndex, rawUserId)
                 val desig = pool(cleanDesignation(getCell(row, desigIdx)))
                 val post = pool(cleanPosting(getCell(row, postIdx)))
                 val course = pool(getCell(row, courseIdx).ifEmpty { "General Training" })
@@ -284,7 +287,8 @@ object CsvParser {
                         batchName = batchName,
                         certificateGenerated = certGen,
                         certificateId = certId,
-                        userId = pool(getCell(row, userIdIdx))
+                        userId = pool(getCell(row, userIdIdx)),
+                        profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                     )
                 } else {
                     val isComp = status.equals("completed", true) || pctFloat >= 100f ||
@@ -292,13 +296,16 @@ object CsvParser {
                     val bestPct = maxOf(pctFloat, existing.progressPct)
                     val finalStatus = if (isComp) "Completed" else if (bestPct > 0f) "In-Progress" else "Not Started"
                     val finalCompletedOn = if (existing.completedOn != "—") existing.completedOn else completedOn
+                    val parsedProfStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
+                    val finalProfStatus = if (existing.profileStatus.isNotEmpty()) existing.profileStatus else parsedProfStatus
 
                     dedupMap[compositeKey] = existing.copy(
                         progressPct = if (isComp) 100f else bestPct,
                         status = pool(finalStatus),
                         completedOn = pool(finalCompletedOn),
                         certificateGenerated = if (isComp && (existing.certificateGenerated.equals("yes", true) || certGen.equals("yes", true))) "Yes" else existing.certificateGenerated,
-                        certificateId = if (existing.certificateId != "—") existing.certificateId else certId
+                        certificateId = if (existing.certificateId != "—") existing.certificateId else certId,
+                        profileStatus = finalProfStatus
                     )
                 }
             }
@@ -324,16 +331,17 @@ object CsvParser {
                     if (rd.isNotEmpty()) extractedReportDate = rd
                 }
 
+                val rawUserId = pool(getCell(row, userIdIdx))
                 val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
                 val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
                 val name = getCell(row, nameIdx)
-                val key = generateUserKey(pno, phone, name, lineIndex)
+                val key = generateUserKey(pno, phone, name, lineIndex, rawUserId)
                 val desig = pool(cleanDesignation(getCell(row, desigIdx)))
                 val post = pool(cleanPosting(getCell(row, postIdx)))
 
                 officersList.add(
                     MasterOfficer(
-                        id = pool(getCell(row, userIdIdx).ifEmpty { "M_$lineIndex" }),
+                        id = pool(rawUserId.ifEmpty { "M_$lineIndex" }),
                         canonicalKey = key,
                         name = pool(name.ifEmpty { "Officer $lineIndex" }),
                         designation = desig,
@@ -342,7 +350,8 @@ object CsvParser {
                         phone = phone,
                         email = pool(getCell(row, emailIdx)),
                         registrationDate = pool(getCell(row, regDateIdx).ifEmpty { "—" }),
-                        karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" })
+                        karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" }),
+                        profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                     )
                 )
             }
@@ -386,6 +395,7 @@ object CsvParser {
             var desigIdx = -1
             var postIdx = -1
             var emailIdx = -1
+            var profileStatusIdx = -1
             var repDateIdx = -1
             var extractedReportDate = ""
 
@@ -466,6 +476,7 @@ object CsvParser {
                                 desigIdx = findColIndex(headers!!, listOf("Designation", "Desig", "Pad", "Designation_Name", "Post_Title", "Role"))
                                 postIdx = findColIndex(headers!!, listOf("Tag", "Posting", "Place of Posting", "Place_Of_Posting", "Posting Location", "Posting_Location", "Office Location", "Place"))
                                 emailIdx = findColIndex(headers!!, listOf("Email", "email", "Mail", "Email_Address", "E mail", "E-mail"))
+                                profileStatusIdx = findColIndex(headers!!, listOf("Profile_Status", "Profile Status", "ProfileStatus", "User_Profile_Status", "User Profile Status", "Verification_Status", "Verification Status", "User_Status", "User Status", "Status_Profile", "Profile"))
                                 repDateIdx = findColIndex(headers!!, listOf("Report_Last_Generated_On", "Report Last Generated On", "Generated_On", "Report_Date", "Last_Generated_On"))
 
                                 if (isAssessmentReport) {
@@ -505,10 +516,11 @@ object CsvParser {
                                     if (rd.isNotEmpty()) extractedReportDate = rd
                                 }
 
+                                val rawUserId = pool(getCell(row, userIdIdx))
                                 val pno = extractCleanPnoFromCell(getCell(row, pnoIdx))
                                 val phone = extractCleanPhoneFromCell(getCell(row, phoneIdx), getCell(row, pnoIdx))
                                 val name = getCell(row, nameIdx)
-                                val key = generateUserKey(pno, phone, name, lineIndex)
+                                val key = generateUserKey(pno, phone, name, lineIndex, rawUserId)
                                 val desig = pool(cleanDesignation(getCell(row, desigIdx)))
                                 val post = pool(cleanPosting(getCell(row, postIdx)))
 
@@ -538,7 +550,8 @@ object CsvParser {
                                             retakes = getCell(row, assessRetakesIdx).toIntOrNull() ?: 0,
                                             mdoName = pool(getCell(row, assessMdoIdx)),
                                             department = pool(getCell(row, assessDeptIdx)),
-                                            reportDate = pool(extractedReportDate)
+                                            reportDate = pool(extractedReportDate),
+                                            profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                                         )
                                     )
                                 } else if (hasProgressField) {
@@ -583,7 +596,8 @@ object CsvParser {
                                             batchName = batchName,
                                             certificateGenerated = certGen,
                                             certificateId = certId,
-                                            userId = pool(getCell(row, userIdIdx))
+                                            userId = pool(getCell(row, userIdIdx)),
+                                            profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                                         )
                                     } else {
                                         val isComp = status.equals("completed", true) || pctFloat >= 100f ||
@@ -591,13 +605,16 @@ object CsvParser {
                                         val bestPct = maxOf(pctFloat, existing.progressPct)
                                         val finalStatus = if (isComp) "Completed" else if (bestPct > 0f) "In-Progress" else "Not Started"
                                         val finalCompletedOn = if (existing.completedOn != "—") existing.completedOn else completedOn
+                                        val parsedProfStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
+                                        val finalProfStatus = if (existing.profileStatus.isNotEmpty()) existing.profileStatus else parsedProfStatus
 
                                         progressDedupMap[compositeKey] = existing.copy(
                                             progressPct = if (isComp) 100f else bestPct,
                                             status = pool(finalStatus),
                                             completedOn = pool(finalCompletedOn),
                                             certificateGenerated = if (isComp && (existing.certificateGenerated.equals("yes", true) || certGen.equals("yes", true))) "Yes" else existing.certificateGenerated,
-                                            certificateId = if (existing.certificateId != "—") existing.certificateId else certId
+                                            certificateId = if (existing.certificateId != "—") existing.certificateId else certId,
+                                            profileStatus = finalProfStatus
                                         )
                                     }
                                 } else {
@@ -612,7 +629,8 @@ object CsvParser {
                                             phone = phone,
                                             email = pool(getCell(row, emailIdx)),
                                             registrationDate = pool(getCell(row, regDateIdx).ifEmpty { "—" }),
-                                            karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" })
+                                            karmaPoints = pool(getCell(row, karmaIdx).ifEmpty { "0" }),
+                                            profileStatus = pool(normalizeProfileStatus(getCell(row, profileStatusIdx)))
                                         )
                                     )
                                 }
@@ -753,11 +771,14 @@ object CsvParser {
                     phone = r.phone,
                     email = r.email,
                     registrationDate = r.enrolledOn.ifEmpty { "—" },
-                    karmaPoints = "0"
+                    karmaPoints = "0",
+                    profileStatus = r.profileStatus
                 )
             } else {
-                if (existing.posting == "Not Assigned" && r.posting != "Not Assigned") {
-                    officerMap[key] = existing.copy(posting = r.posting)
+                val newPosting = if (existing.posting == "Not Assigned" && r.posting != "Not Assigned") r.posting else existing.posting
+                val newProf = if (existing.profileStatus.isEmpty() && r.profileStatus.isNotEmpty()) r.profileStatus else existing.profileStatus
+                if (newPosting != existing.posting || newProf != existing.profileStatus) {
+                    officerMap[key] = existing.copy(posting = newPosting, profileStatus = newProf)
                 }
             }
         }
@@ -773,8 +794,29 @@ object CsvParser {
     }
 
     private fun findColIndex(headers: List<String>, candidates: List<String>): Int {
+        // 1. Direct case-insensitive match (stripping BOM and quotes)
         for (c in candidates) {
-            val idx = headers.indexOfFirst { it.equals(c, ignoreCase = true) }
+            val idx = headers.indexOfFirst { it.trim().removePrefix("\uFEFF").replace("\"", "").equals(c, ignoreCase = true) }
+            if (idx != -1) return idx
+        }
+        // 2. Normalized match (stripping whitespace, underscores, dashes, quotes)
+        for (c in candidates) {
+            val cNorm = c.replace("_", "").replace("-", "").replace(" ", "").lowercase()
+            val idx = headers.indexOfFirst { h ->
+                val hNorm = h.trim().removePrefix("\uFEFF").replace("\"", "").replace("_", "").replace("-", "").replace(" ", "").lowercase()
+                hNorm == cNorm
+            }
+            if (idx != -1) return idx
+        }
+        // 3. Flexible heuristic matching for Profile_Status if candidate includes Profile
+        if (candidates.any { it.contains("Profile", ignoreCase = true) }) {
+            val idx = headers.indexOfFirst { h ->
+                val hLower = h.lowercase().trim().removePrefix("\uFEFF").replace("\"", "")
+                (hLower.contains("profile") && hLower.contains("status")) ||
+                (hLower.contains("verification") && hLower.contains("status")) ||
+                (hLower.contains("user") && hLower.contains("status")) ||
+                (hLower.contains("profile") && hLower.contains("verified"))
+            }
             if (idx != -1) return idx
         }
         return -1
@@ -816,10 +858,10 @@ object CsvParser {
             else -> digits
         }
 
-        return when (trimmedDigits.length) {
-            8 -> "0$trimmedDigits"
-            9 -> trimmedDigits
-            else -> ""
+        return when {
+            trimmedDigits.isEmpty() -> ""
+            trimmedDigits.length == 8 -> "0$trimmedDigits"
+            else -> trimmedDigits
         }
     }
 
@@ -848,9 +890,21 @@ object CsvParser {
         return d.ifEmpty { "—" }
     }
 
-    fun generateUserKey(pno: String, phone: String, name: String, fallbackIdx: Int): String {
+    fun normalizeProfileStatus(raw: String): String {
+        val clean = raw.trim().uppercase()
+        return when {
+            clean.contains("NOT-VERIFIED") || clean.contains("NOT_VERIFIED") || clean.contains("NOT VERIFIED") || clean.contains("UNVERIFIED") || clean.contains("UN-VERIFIED") || clean.contains("NON-VERIFIED") || clean.contains("NON_VERIFIED") -> "NOT-VERIFIED"
+            clean.contains("VERIFIED") -> "VERIFIED"
+            clean == "YES" || clean == "TRUE" || clean == "1" || clean == "Y" -> "VERIFIED"
+            clean == "NO" || clean == "FALSE" || clean == "0" || clean == "N" -> "NOT-VERIFIED"
+            else -> raw.trim()
+        }
+    }
+
+    fun generateUserKey(pno: String, phone: String, name: String, fallbackIdx: Int, userId: String = ""): String {
         return when {
             pno.isNotEmpty() -> "PNO_$pno"
+            userId.isNotEmpty() -> "IGOT_$userId"
             phone.isNotEmpty() -> "PH_$phone"
             name.isNotEmpty() -> "NM_${name.filterNot { it.isWhitespace() }.lowercase()}"
             else -> "IDX_$fallbackIdx"

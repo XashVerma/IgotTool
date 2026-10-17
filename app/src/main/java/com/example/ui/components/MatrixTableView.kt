@@ -386,12 +386,30 @@ fun MatrixTableView(
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1
                                                 )
-                                                Text(
-                                                    text = row.designation,
-                                                    fontSize = 9.sp,
-                                                    color = Slate500,
-                                                    maxLines = 1
-                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text(
+                                                        text = row.designation,
+                                                        fontSize = 9.sp,
+                                                        color = Slate500,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (row.profileStatus.isNotEmpty()) {
+                                                        val isVer = row.profileStatus.equals("VERIFIED", true)
+                                                        Surface(
+                                                            color = if (isVer) Color(0xFFDCFCE7) else Color(0xFFFFE4E6),
+                                                            shape = RoundedCornerShape(3.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (isVer) "VERIFIED" else "NOT-VERIFIED",
+                                                                fontSize = 7.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isVer) Color(0xFF15803D) else Color(0xFFBE123C),
+                                                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                             Text(
                                                 text = if (row.pno.isNotEmpty()) row.pno else "—",

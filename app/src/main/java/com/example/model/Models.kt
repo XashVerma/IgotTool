@@ -38,7 +38,8 @@ data class TrainingRecord(
     val certificateGenerated: String = "No",
     val certificateId: String = "—",
     val duplicateReason: String = "",
-    val userId: String = ""
+    val userId: String = "",
+    val profileStatus: String = ""
 )
 
 data class MasterOfficer(
@@ -51,7 +52,8 @@ data class MasterOfficer(
     val phone: String,
     val email: String = "",
     val registrationDate: String = "—",
-    val karmaPoints: String = "0"
+    val karmaPoints: String = "0",
+    val profileStatus: String = ""
 )
 
 data class CourseProgressState(
@@ -73,7 +75,8 @@ data class MatrixOfficerRow(
     val courseMap: Map<String, CourseProgressState>,
     val completedCount: Int,
     val totalCourses: Int,
-    val scoreRatio: Float
+    val scoreRatio: Float,
+    val profileStatus: String = ""
 )
 
 data class CourseStat(
@@ -82,7 +85,12 @@ data class CourseStat(
     val completed: Int,
     val inProgress: Int,
     val notStarted: Int,
-    val completionPct: Int
+    val completionPct: Int,
+    val hasAssessment: Boolean = false,
+    val passedCount: Int = 0,
+    val failedCount: Int = 0,
+    val passRate: Int = 0,
+    val avgScore: Float = 0f
 )
 
 data class LearnerStat(
@@ -97,7 +105,8 @@ data class LearnerStat(
     val posting: String = "",
     val pno: String = "",
     val phone: String = "",
-    val performanceScore: Float = 0f
+    val performanceScore: Float = 0f,
+    val userId: String = ""
 )
 
 data class KpiMetrics(
@@ -112,7 +121,11 @@ data class KpiMetrics(
     val notEnrolledPct: Int = 0,
     val duplicates: Int = 0,
     val duplicatesPct: Int = 0,
-    val totalMasterOfficers: Int = 0
+    val totalMasterOfficers: Int = 0,
+    val verified: Int = 0,
+    val verifiedPct: Int = 0,
+    val notVerified: Int = 0,
+    val notVerifiedPct: Int = 0
 )
 
 data class TimelineMonth(
@@ -145,5 +158,6 @@ data class UserAssessmentRecord(
     val retakes: Int = 0,
     val mdoName: String = "",
     val department: String = "",
-    val reportDate: String = ""
+    val reportDate: String = "",
+    val profileStatus: String = ""
 )
