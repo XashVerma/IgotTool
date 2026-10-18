@@ -122,28 +122,50 @@ fun OfficerDetailsDialog(
         if (assessmentRecords.isEmpty()) emptyList()
         else {
             val pnoTrim = officerPno.trim()
+            val pnoClean = pnoTrim.filter { it.isDigit() }
+            val pno9 = if (pnoClean.isNotEmpty() && pnoClean.length <= 9) pnoClean.padStart(9, '0') else pnoClean
+
             val phoneTrim = officerPhone.trim()
             val phone10 = if (phoneTrim.length >= 10) phoneTrim.takeLast(10) else phoneTrim
+
             val idMaster = masterOfficer?.id?.trim()?.lowercase() ?: ""
             val idRecord = record?.userId?.trim()?.lowercase() ?: ""
             val emailTrim = officerEmail.trim().lowercase()
-            val nameNorm = officerName.trim().lowercase().filterNot { it.isWhitespace() }
+
+            val hasAnyUniqueId = pno9.isNotEmpty() || phone10.isNotEmpty() || emailTrim.isNotEmpty() || idMaster.isNotEmpty() || idRecord.isNotEmpty()
 
             assessmentRecords.filter { a ->
-                val aPno = a.pno.trim()
+                val aPnoDigits = a.pno.trim().filter { it.isDigit() }
+                val aPno9 = if (aPnoDigits.isNotEmpty() && aPnoDigits.length <= 9) aPnoDigits.padStart(9, '0') else aPnoDigits
+
                 val aPhone = a.phone.trim()
                 val aPhone10 = if (aPhone.length >= 10) aPhone.takeLast(10) else aPhone
                 val aUserId = a.userId.trim().lowercase()
                 val aEmail = a.email.trim().lowercase()
-                val aNameNorm = a.fullName.trim().lowercase().filterNot { it.isWhitespace() }
 
-                val pnoMatch = pnoTrim.isNotEmpty() && aPno.isNotEmpty() && (pnoTrim == aPno || pnoTrim.endsWith(aPno) || aPno.endsWith(pnoTrim))
+                // 1. Phone match (highest precision for individuals)
                 val phoneMatch = phone10.isNotEmpty() && aPhone10.isNotEmpty() && (phone10 == aPhone10)
-                val idMatch = (idMaster.isNotEmpty() && idMaster == aUserId) || (idRecord.isNotEmpty() && idRecord == aUserId)
-                val emailMatch = emailTrim.isNotEmpty() && emailTrim == aEmail
-                val nameMatch = nameNorm.isNotEmpty() && aNameNorm.isNotEmpty() && (nameNorm == aNameNorm || (nameNorm.length >= 4 && (nameNorm.contains(aNameNorm) || aNameNorm.contains(nameNorm))))
 
-                pnoMatch || phoneMatch || idMatch || emailMatch || nameMatch
+                // 2. Email match
+                val emailMatch = emailTrim.isNotEmpty() && aEmail.isNotEmpty() && (emailTrim == aEmail)
+
+                // 3. PNO / Employee ID exact 9-digit match (NO loose endsWith!)
+                val pnoMatch = pno9.isNotEmpty() && aPno9.isNotEmpty() && (pno9 == aPno9)
+
+                // 4. iGOT User ID match
+                val idMatch = (idMaster.isNotEmpty() && idMaster == aUserId) || (idRecord.isNotEmpty() && idRecord == aUserId)
+
+                if (phoneMatch || emailMatch || pnoMatch || idMatch) {
+                    true
+                } else if (!hasAnyUniqueId) {
+                    // Only fallback to name if officer has NO unique identifiers at all, and require exact name match
+                    val nameNorm = officerName.trim().lowercase().filterNot { it.isWhitespace() }
+                    val aNameNorm = a.fullName.trim().lowercase().filterNot { it.isWhitespace() }
+                    val aHasNoUniqueId = aPno9.isEmpty() && aPhone10.isEmpty() && aEmail.isEmpty() && aUserId.isEmpty()
+                    aHasNoUniqueId && nameNorm.isNotEmpty() && nameNorm == aNameNorm
+                } else {
+                    false
+                }
             }
         }
     }

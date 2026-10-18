@@ -1,8 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/govlearning_app_icon_1790618978506"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.3"
+        android:scaleY="1.3"
+        android:translateX="-16.2"
+        android:translateY="-16.2">
+        <!-- Police Shield Base -->
+        <path
+            android:fillColor="#FFFFD700"
+            android:pathData="M54,23 L32,32 C32,53 41.5,70 54,77 C66.5,70 76,53 76,32 L54,23 Z" />
+        <!-- Inner Shield Accent -->
+        <path
+            android:fillColor="#FF0D47A1"
+            android:pathData="M54,27 L36,34.5 C36,52 43.5,66.5 54,72.5 C64.5,66.5 72,52 72,34.5 L54,27 Z" />
+        <!-- Central Star & Book Emblem in Gold -->
+        <path
+            android:fillColor="#FFFFD700"
+            android:pathData="M54,34 L56.5,41.5 L64.5,41.5 L58,46 L60.5,53.5 L54,49 L47.5,53.5 L50,46 L43.5,41.5 L51.5,41.5 Z" />
+        <!-- Education / Training Chevron -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M44,56 L54,62 L64,56 L64,59 L54,65 L44,59 Z" />
+    </group>
+</vector>

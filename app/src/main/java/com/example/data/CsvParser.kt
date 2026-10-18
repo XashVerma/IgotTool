@@ -691,6 +691,25 @@ object CsvParser {
         }
     }
 
+    private fun parseXlsxColumnLetterToIndex(cellRef: String?): Int {
+        if (cellRef.isNullOrEmpty()) return -1
+        var col = 0
+        var found = false
+        for (i in 0 until cellRef.length) {
+            val c = cellRef[i]
+            if (c in 'A'..'Z') {
+                col = col * 26 + (c - 'A' + 1)
+                found = true
+            } else if (c in 'a'..'z') {
+                col = col * 26 + (c - 'a' + 1)
+                found = true
+            } else {
+                break
+            }
+        }
+        return if (found) col - 1 else -1
+    }
+
     private inline fun readSheetRows(
         stream: InputStream,
         sharedStrings: List<String>,
@@ -702,6 +721,7 @@ object CsvParser {
 
         var currentRow = ArrayList<String>(16)
         var cellType = ""
+        var cellCol = -1
         var inValue = false
         var inText = false
         val cellSb = StringBuilder()
@@ -715,6 +735,8 @@ object CsvParser {
                         }
                         "c" -> {
                             cellType = parser.getAttributeValue(null, "t") ?: ""
+                            val rAttr = parser.getAttributeValue(null, "r")
+                            cellCol = parseXlsxColumnLetterToIndex(rAttr)
                             cellSb.setLength(0)
                         }
                         "v" -> inValue = true
@@ -739,6 +761,11 @@ object CsvParser {
                                 } else raw
                             } else {
                                 raw
+                            }
+                            if (cellCol >= 0) {
+                                while (currentRow.size < cellCol) {
+                                    currentRow.add("")
+                                }
                             }
                             currentRow.add(value)
                         }
@@ -860,7 +887,7 @@ object CsvParser {
 
         return when {
             trimmedDigits.isEmpty() -> ""
-            trimmedDigits.length == 8 -> "0$trimmedDigits"
+            trimmedDigits.length <= 9 -> trimmedDigits.padStart(9, '0')
             else -> trimmedDigits
         }
     }

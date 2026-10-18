@@ -145,6 +145,10 @@ object DataPersistenceManager {
                     w.write(escapeJson(r.certificateId))
                     w.write("\",\"dr\":\"")
                     w.write(escapeJson(r.duplicateReason))
+                    w.write("\",\"uid\":\"")
+                    w.write(escapeJson(r.userId))
+                    w.write("\",\"prof\":\"")
+                    w.write(escapeJson(r.profileStatus))
                     w.write("\"}")
                 }
 
@@ -173,6 +177,8 @@ object DataPersistenceManager {
                     w.write(escapeJson(m.registrationDate))
                     w.write("\",\"kp\":\"")
                     w.write(escapeJson(m.karmaPoints))
+                    w.write("\",\"prof\":\"")
+                    w.write(escapeJson(m.profileStatus))
                     w.write("\"}")
                 }
 
@@ -252,6 +258,8 @@ object DataPersistenceManager {
         var certificateGenerated = "No"
         var certificateId = "—"
         var duplicateReason = ""
+        var userId = ""
+        var profileStatus = ""
 
         reader.beginObject()
         while (reader.hasNext()) {
@@ -273,6 +281,8 @@ object DataPersistenceManager {
                 "cg", "certificateGenerated" -> certificateGenerated = CsvParser.pool(reader.nextString())
                 "ci", "certificateId" -> certificateId = CsvParser.pool(reader.nextString())
                 "dr", "duplicateReason" -> duplicateReason = reader.nextString()
+                "uid", "userId" -> userId = CsvParser.pool(reader.nextString())
+                "prof", "profileStatus" -> profileStatus = CsvParser.pool(reader.nextString())
                 else -> reader.skipValue()
             }
         }
@@ -295,7 +305,9 @@ object DataPersistenceManager {
             batchName = batchName,
             certificateGenerated = certificateGenerated,
             certificateId = certificateId,
-            duplicateReason = duplicateReason
+            duplicateReason = duplicateReason,
+            userId = userId.ifEmpty { id },
+            profileStatus = profileStatus
         )
     }
 
@@ -310,6 +322,7 @@ object DataPersistenceManager {
         var email = ""
         var registrationDate = "—"
         var karmaPoints = "0"
+        var profileStatus = ""
 
         reader.beginObject()
         while (reader.hasNext()) {
@@ -324,6 +337,7 @@ object DataPersistenceManager {
                 "e", "email" -> email = CsvParser.pool(reader.nextString())
                 "rd", "registrationDate" -> registrationDate = CsvParser.pool(reader.nextString())
                 "kp", "karmaPoints" -> karmaPoints = CsvParser.pool(reader.nextString())
+                "prof", "profileStatus" -> profileStatus = CsvParser.pool(reader.nextString())
                 else -> reader.skipValue()
             }
         }
@@ -339,7 +353,8 @@ object DataPersistenceManager {
             phone = phone,
             email = email,
             registrationDate = registrationDate,
-            karmaPoints = karmaPoints
+            karmaPoints = karmaPoints,
+            profileStatus = profileStatus
         )
     }
 
@@ -374,7 +389,8 @@ object DataPersistenceManager {
                     w.write("\"ret\":${a.retakes},")
                     w.write("\"mdo\":\"${escapeJson(a.mdoName)}\",")
                     w.write("\"dept\":\"${escapeJson(a.department)}\",")
-                    w.write("\"rd\":\"${escapeJson(a.reportDate)}\"")
+                    w.write("\"rd\":\"${escapeJson(a.reportDate)}\",")
+                    w.write("\"prof\":\"${escapeJson(a.profileStatus)}\"")
                     w.write("}")
                 }
                 w.write("\n]")
@@ -415,7 +431,8 @@ object DataPersistenceManager {
                         retakes = obj.optInt("ret", 0),
                         mdoName = obj.optString("mdo", ""),
                         department = obj.optString("dept", ""),
-                        reportDate = obj.optString("rd", "")
+                        reportDate = obj.optString("rd", ""),
+                        profileStatus = obj.optString("prof", "")
                     )
                 )
             }

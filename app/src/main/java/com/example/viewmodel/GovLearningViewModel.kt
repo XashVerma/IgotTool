@@ -664,7 +664,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
             if (assessmentsToSet.isNotEmpty()) {
                 for (i in 0 until assessmentsToSet.size) {
                     val a = assessmentsToSet[i]
-                    val pnoClean = a.pno.trim()
+                    val pnoDigits = a.pno.trim().filter { it.isDigit() }
+                    val pnoClean = if (pnoDigits.isNotEmpty() && pnoDigits.length <= 9) pnoDigits.padStart(9, '0') else pnoDigits
                     if (pnoClean.isNotEmpty()) {
                         assessmentsByPno.getOrPut(pnoClean) { mutableListOf() }.add(a)
                     }
@@ -703,8 +704,10 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                     // Instant O(1) assessment matching from pre-indexed hash buckets
                     val matchedAssessments = if (assessmentsToSet.isEmpty()) emptyList() else {
                         val matchedSet = LinkedHashSet<UserAssessmentRecord>()
-                        if (officerPno.isNotEmpty()) {
-                            assessmentsByPno[officerPno]?.let { matchedSet.addAll(it) }
+                        val offPnoDigits = officerPno.filter { it.isDigit() }
+                        val offPno9 = if (offPnoDigits.isNotEmpty() && offPnoDigits.length <= 9) offPnoDigits.padStart(9, '0') else offPnoDigits
+                        if (offPno9.isNotEmpty()) {
+                            assessmentsByPno[offPno9]?.let { matchedSet.addAll(it) }
                         }
                         if (officerPhone.isNotEmpty()) {
                             val p10 = if (officerPhone.length >= 10) officerPhone.takeLast(10) else officerPhone
@@ -1667,7 +1670,8 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                                         (aAssessLower.isNotEmpty() && (aAssessLower.contains(sel) || sel.contains(aAssessLower))) })
 
                         if (isCourseMatch) {
-                            val aPno = a.pno.trim()
+                            val aPnoDigits = a.pno.trim().filter { it.isDigit() }
+                            val aPno = if (aPnoDigits.isNotEmpty() && aPnoDigits.length <= 9) aPnoDigits.padStart(9, '0') else aPnoDigits
                             if (aPno.isNotEmpty()) assessmentsByPno.getOrPut(aPno) { ArrayList(2) }.add(a)
                             val aUserId = a.userId.trim()
                             if (aUserId.isNotEmpty()) assessmentsByUserId.getOrPut(aUserId.lowercase()) { ArrayList(2) }.add(a)
@@ -1749,8 +1753,10 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                         val phone10 = if (officerPhone.length >= 10) officerPhone.takeLast(10) else officerPhone
 
                         val matchedSelectedAssessments = LinkedHashSet<UserAssessmentRecord>()
-                        if (officerPno.isNotEmpty()) {
-                            assessmentsByPno[officerPno]?.let { matchedSelectedAssessments.addAll(it) }
+                        val offPnoDigits = officerPno.filter { it.isDigit() }
+                        val offPno9 = if (offPnoDigits.isNotEmpty() && offPnoDigits.length <= 9) offPnoDigits.padStart(9, '0') else offPnoDigits
+                        if (offPno9.isNotEmpty()) {
+                            assessmentsByPno[offPno9]?.let { matchedSelectedAssessments.addAll(it) }
                         }
                         if (officerUserIdNorm.isNotEmpty()) {
                             assessmentsByUserId[officerUserIdNorm]?.let { matchedSelectedAssessments.addAll(it) }
@@ -1758,7 +1764,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
                         if (phone10.isNotEmpty()) {
                             assessmentsByPhone[phone10]?.let { matchedSelectedAssessments.addAll(it) }
                         }
-                        if (baseLearner.name.isNotBlank()) {
+                        if (offPno9.isEmpty() && officerUserIdNorm.isEmpty() && phone10.isEmpty() && baseLearner.name.isNotBlank()) {
                             assessmentsByName[baseLearner.name.trim().lowercase()]?.let { matchedSelectedAssessments.addAll(it) }
                         }
 
@@ -2304,7 +2310,7 @@ class GovLearningViewModel(application: Application) : AndroidViewModel(applicat
         }
         if (matrixSearchQuery.isNotBlank()) {
             val q = matrixSearchQuery.lowercase().trim()
-            filtered = rows.filter {
+            filtered = filtered.filter {
                 it.name.contains(q, ignoreCase = true) ||
                 it.designation.contains(q, ignoreCase = true) ||
                 it.pno.contains(q) ||
